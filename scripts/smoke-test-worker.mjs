@@ -662,6 +662,51 @@ if (process.env.SMOKE_PHONE_AUTH) {
   };
 }
 
+// The offline dictionary (static/dictionary/, read by utils/dictionary.ts) is part of the built app, not something jsdom can fetch: this is
+// a small stand-in with the same file layout (shard size 4), enough to look up a few words, a form of a word, a long entry and a miss.
+{
+  const m = (pos, lemmas, def, ants) => (ants ? [pos, lemmas, def, ants] : [pos, lemmas, def]);
+  const FILES = {
+    "meta.json": { v: 1, shard: 4, meanings: 16, source: "test" },
+    "exc.json": { ran: "run" },
+    "m-0.json": [
+      m("a", ["happy", "glad"], "enjoying or showing pleasure", [["happy", "unhappy"]]),
+      m("a", ["happy", "felicitous", "well-chosen"], "marked by good fortune"),
+      m("n", ["hat", "chapeau"], "headdress that protects the head"),
+      m("n", ["run"], "a score in baseball"),
+    ],
+    "m-1.json": [
+      m("v", ["run", "tally"], "move fast by using one's feet"),
+      m("v", ["run", "operate"], "direct or control"),
+      m("n", ["running"], "the act of running"),
+      m("a", ["running"], "in operation"),
+    ],
+    "m-2.json": [
+      m("a", ["unhappy"], "experiencing sorrow", [["unhappy", "happy"]]),
+      m("n", ["set"], "first meaning of set"),
+      m("n", ["set"], "second meaning of set"),
+      m("n", ["set"], "third meaning of set"),
+    ],
+    "m-3.json": [
+      m("n", ["set"], "fourth meaning of set"),
+      m("n", ["set"], "fifth meaning of set"),
+      m("n", ["set"], "sixth meaning of set"),
+      m("n", ["set"], "seventh meaning of set"),
+    ],
+    "idx-h.json": { happy: [0, 1], hat: [2] },
+    "idx-r.json": { run: [3, 4, 5], running: [6, 7] },
+    "idx-u.json": { unhappy: [8] },
+    "idx-s.json": { set: [9, 10, 11, 12, 13, 14, 15] },
+  };
+  globalThis.__midnoteDictionary = {
+    load: async (file) => {
+      const f = FILES[file];
+      if (f === undefined) throw new Error(`no dictionary file ${file}`);
+      return JSON.parse(JSON.stringify(f));
+    },
+  };
+}
+
 // Round K ("Open with MidNote"): a stand-in for the phone side. SMOKE_OPEN_WITH = { cold?: [url], files?: { [url]: file },
 // delayMs? }; a file is { text } | { b64 } | { hex } | { repeat: { count, byte? } } | { fail: true }. read() stops at
 // max + 1 bytes like the real reader. Every url read is recorded in globalThis.__openWithReads. The steps `openUrl`

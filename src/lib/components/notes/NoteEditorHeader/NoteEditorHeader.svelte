@@ -25,6 +25,7 @@
   import ThemeSectionsSheet from "$lib/components/shared/ThemeSectionsSheet/ThemeSectionsSheet.svelte";
   import PagesPanel from "$lib/components/notes/PagesPanel/PagesPanel.svelte";
   import WordCountSheet from "$lib/components/notes/WordCountSheet/WordCountSheet.svelte";
+  import DictionarySheet from "$lib/components/notes/DictionarySheet/DictionarySheet.svelte";
   import NoteAiChatSheet from "$lib/components/notes/NoteAiChatSheet/NoteAiChatSheet.svelte";
   import { resolveTheme, hexToRgba, getImageTextColorVars } from "$lib/utils/themePalette";
   import { customThemes } from "$lib/stores/customThemes.svelte";
@@ -102,6 +103,8 @@
   let pagesOpen = $state(false);
   let wordCountOpen = $state(false);
   let wordCountSelection = $state("");
+  let dictionaryOpen = $state(false);
+  let dictionarySelection = $state("");
 
   // Same resolveTheme() as the card preview — a visible (but
   // deliberately contained, see ThemeSectionsSheet's callsite below)
@@ -181,6 +184,14 @@
 
   // Word count: counts what the note holds, so a locked note (content cleared until it is unlocked) is refused with
   // the same toast as the rows above rather than showing a confident zero.
+  // Dictionary: looks up a word (the selected one when there is one). It needs nothing from the note, so a locked note can use it too.
+  function handleOpenDictionary() {
+    breadcrumb("note header: Dictionary tapped");
+    moreOpen = false;
+    dictionarySelection = getSelectedText?.() ?? "";
+    dictionaryOpen = true;
+  }
+
   function handleOpenWordCount() {
     breadcrumb(`note header: Word count tapped (encrypted=${note.encrypted})`);
     moreOpen = false;
@@ -578,6 +589,15 @@
     </button>
 {/snippet}
 
+{#snippet row_dictionary()}
+    <button class="action-row" onclick={handleOpenDictionary} aria-label="Dictionary">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 19V5.5" /><path d="M9 8h7M9 12h5" />
+      </svg>
+      <span>Dictionary</span>
+    </button>
+{/snippet}
+
 {#snippet row_select()}
     <button class="action-row" onclick={handleSelectRange} aria-label="Select text between two texts">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
@@ -671,6 +691,7 @@
       {:else if id === "export"}{@render row_export()}
       {:else if id === "reminder"}{@render row_reminder()}
       {:else if id === "find"}{@render row_find()}
+      {:else if id === "dictionary"}{@render row_dictionary()}
       {:else if id === "select"}{@render row_select()}
       {:else if id === "wordCount"}{@render row_wordCount()}
       {:else if id === "askAi"}{@render row_askAi()}
@@ -687,6 +708,7 @@
 
 <NoteAiChatSheet bind:open={aiChatOpen} {note} onInsert={onInsertAnswer} />
 <WordCountSheet bind:open={wordCountOpen} {note} selectedText={wordCountSelection} />
+<DictionarySheet bind:open={dictionaryOpen} selectedText={dictionarySelection} />
 <PagesPanel bind:open={pagesOpen} {note} {currentPageIndex} {onSwitchPage} {onAddPage} {onDeletePage} {onRenamePage} />
 
 <ThemeSectionsSheet

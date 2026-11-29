@@ -15,6 +15,7 @@ export type ActionId =
   | "pages"
   | "askAi"
   | "find"
+  | "dictionary"
   | "select"
   | "theme"
   | "share"
@@ -34,6 +35,7 @@ export const DEFAULT_ACTION_ORDER: readonly ActionId[] = [
   "pages",
   "askAi",
   "find",
+  "dictionary",
   "select",
   "theme",
   "share",
@@ -53,6 +55,7 @@ export const ACTION_LABELS: Readonly<Record<ActionId, string>> = {
   pages: "Pages",
   askAi: "Ask AI",
   find: "Find & replace",
+  dictionary: "Dictionary",
   select: "Select text",
   theme: "Theme",
   share: "Share",
@@ -64,7 +67,7 @@ export const ACTION_LABELS: Readonly<Record<ActionId, string>> = {
 };
 
 /** Which actions each kind of entry has. */
-export const NOTE_ACTIONS: readonly ActionId[] = ["pin", "reading", "readAloud", "copy", "duplicate", "pages", "askAi", "find", "select", "theme", "share", "export", "reminder", "comments", "wordCount"];
+export const NOTE_ACTIONS: readonly ActionId[] = ["pin", "reading", "readAloud", "copy", "duplicate", "pages", "askAi", "find", "dictionary", "select", "theme", "share", "export", "reminder", "comments", "wordCount"];
 export const TODO_ACTIONS: readonly ActionId[] = ["pin", "readAloud", "copy", "duplicate", "theme", "share", "export", "download", "reminder"];
 export const BOARD_ACTIONS: readonly ActionId[] = ["pin", "readAloud", "copy", "duplicate", "theme", "share", "export", "reminder"];
 
