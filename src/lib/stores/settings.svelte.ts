@@ -59,6 +59,32 @@ export function setDebugPanelVisible(visible: boolean) {
 // Defaults OFF: it's a new, real-device-unverified visual change, safer
 // to let people opt in from Settings than to change everyone's editor
 // look by default.
+// Auto save: the editors save what was typed every few seconds while open (utils/autosave.ts). On unless turned off here. Kept on
+// this phone only (it is not part of settings sync); only the OFF state is stored.
+const AUTO_SAVE_KEY = "midnote:auto-save";
+
+function loadAutoSaveEnabled(): boolean {
+  if (typeof localStorage === "undefined") return true;
+  try {
+    return localStorage.getItem(AUTO_SAVE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export const autoSaveEnabled = $state({ value: loadAutoSaveEnabled() });
+
+export function setAutoSaveEnabled(on: boolean) {
+  autoSaveEnabled.value = on;
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (on) localStorage.removeItem(AUTO_SAVE_KEY);
+    else localStorage.setItem(AUTO_SAVE_KEY, "false");
+  } catch {
+    /* storage blocked: the choice lasts until the page closes */
+  }
+}
+
 const NOTE_LINES_KEY = "midnote:note-lines";
 
 function loadNoteLinesEnabled(): boolean {

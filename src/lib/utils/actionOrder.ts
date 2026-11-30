@@ -5,6 +5,9 @@
 // and replace ...): it shows the same order with the ones it doesn't have left out. A saved order that is old (an action added
 // since) or damaged (an unknown name, a repeat) still works: unknown and repeated names are dropped, and an action the saved
 // order doesn't know about goes after the action that comes before it in the default order.
+//
+// An action can also be switched off (Settings -> Actions): it is then left out of the sheet but keeps its place in the order, so
+// switching it back on puts it where it was. The list of switched-off actions is kept apart from the order.
 
 export type ActionId =
   | "pin"
@@ -121,4 +124,25 @@ export function moveAction(order: readonly ActionId[], id: ActionId, delta: -1 |
 /** Is this the default order? (Then nothing needs to be saved.) */
 export function isDefaultOrder(order: readonly ActionId[]): boolean {
   return order.length === DEFAULT_ACTION_ORDER.length && order.every((id, i) => id === DEFAULT_ACTION_ORDER[i]);
+}
+
+/** A saved list of switched-off actions (anything) made valid: known names once each, in the default order. [] when nothing is off. */
+export function normalizeHidden(saved: unknown): ActionId[] {
+  if (!Array.isArray(saved)) return [];
+  const off = new Set<string>(saved.filter((v): v is string => typeof v === "string"));
+  return DEFAULT_ACTION_ORDER.filter((id) => off.has(id));
+}
+
+/** The rows one sheet shows: its actions in the user's order, without the ones switched off. */
+export function visibleFor(available: readonly ActionId[], saved: unknown, hidden: unknown): ActionId[] {
+  const off = new Set<ActionId>(normalizeHidden(hidden));
+  return orderFor(available, saved).filter((id) => !off.has(id));
+}
+
+/** The switched-off list with `id` switched off (off = true) or back on (false); the same list when it already is. */
+export function withHidden(hidden: readonly ActionId[], id: ActionId, off: boolean): ActionId[] {
+  const set = new Set<ActionId>(normalizeHidden(hidden));
+  if (off) set.add(id);
+  else set.delete(id);
+  return normalizeHidden([...set]);
 }

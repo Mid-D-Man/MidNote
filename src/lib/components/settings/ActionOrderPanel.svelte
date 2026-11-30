@@ -1,12 +1,14 @@
 <script lang="ts">
-  // Settings -> Actions. The order of the rows in the Actions sheet of a note, a todo and a board: move a row up or down, or go
-  // back to the default order. A todo or a board shows the same order without the actions it doesn't have. State is written
-  // from click handlers only (stores/actionOrder.svelte.ts).
-  import { actionOrder, moveActionRow, resetActionOrder } from "$lib/stores/actionOrder.svelte";
+  // Settings -> Actions. The rows of the Actions sheet of a note, a todo and a board: switch each one on or off, move a row up or
+  // down, or go back to the defaults. A todo or a board shows the same order without the actions it doesn't have. A switched-off
+  // action keeps its place in the list, so switching it on again puts it back where it was. State is written from click handlers
+  // only (stores/actionOrder.svelte.ts).
+  import Switch from "$lib/components/ui/Switch/Switch.svelte";
+  import { actionHidden, actionOrder, moveActionRow, resetActionOrder, setActionHidden, showAllActions } from "$lib/stores/actionOrder.svelte";
   import { ACTION_LABELS, isDefaultOrder, NOTE_ACTIONS, TODO_ACTIONS, BOARD_ACTIONS } from "$lib/utils/actionOrder";
   import { breadcrumb } from "$lib/debug/log.svelte";
 
-  const atDefault = $derived(isDefaultOrder(actionOrder.value));
+  const atDefault = $derived(isDefaultOrder(actionOrder.value) && actionHidden.value.length === 0);
   const last = $derived(actionOrder.value.length - 1);
 
   /** Which kinds of entry have an action: "Notes only", "Notes and todos", ... (blank when all three have it). */
@@ -22,16 +24,24 @@
   }
 </script>
 
-<p class="lead">The order of the Actions list in a note, a todo and a board. Move the ones you use most to the top.</p>
+<p class="lead">Which actions show in a note, a todo and a board, and in what order. Move the ones you use most to the top.</p>
 
 <ol class="rows" aria-label="Actions order">
   {#each actionOrder.value as id, i (id)}
-    <li class="row">
+    <li class="row" class:off={actionHidden.value.includes(id)}>
       <span class="num" aria-hidden="true">{i + 1}</span>
       <span class="name">
         <span class="label">{ACTION_LABELS[id]}</span>
         {#if whoHas(id)}<span class="who">{whoHas(id)}</span>{/if}
       </span>
+      <Switch
+        checked={!actionHidden.value.includes(id)}
+        aria-label="Show {ACTION_LABELS[id]}"
+        onCheckedChange={(v) => {
+          breadcrumb(`settings: action ${id} ${v ? "shown" : "hidden"}`);
+          setActionHidden(id, !v);
+        }}
+      />
       <button
         type="button"
         class="move"
@@ -65,11 +75,12 @@
   class="reset"
   disabled={atDefault}
   onclick={() => {
-    breadcrumb("settings: actions order reset");
+    breadcrumb("settings: actions reset");
     resetActionOrder();
+    showAllActions();
   }}
 >
-  Reset to default order
+  Reset to default
 </button>
 
 <style>
@@ -96,6 +107,9 @@
     background: var(--surface);
     border: 1px solid var(--hairline);
     border-radius: var(--radius-md);
+  }
+  .row.off .name {
+    opacity: 0.5;
   }
   .num {
     width: 20px;

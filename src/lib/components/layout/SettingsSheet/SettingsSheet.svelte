@@ -9,7 +9,7 @@
   import SettingsRow from "$lib/components/settings/SettingsRow.svelte";
   import ThemeSwatch from "$lib/components/settings/ThemeSwatch.svelte";
   import AppThemeSheet from "$lib/components/settings/AppThemeSheet.svelte";
-  import { noteLinesEnabled, setNoteLinesEnabled } from "$lib/stores/settings.svelte";
+  import { autoSaveEnabled, noteLinesEnabled, setAutoSaveEnabled, setNoteLinesEnabled } from "$lib/stores/settings.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
 
   let { open = $bindable(false), onBack }: { open?: boolean; onBack?: () => void } = $props();
@@ -40,6 +40,16 @@
   <div class="settings-list">
     <SettingsRow label="Theme" desc="Header & body background for the notes & todos list." aria-label="Open theme settings" onclick={handleOpenThemeSheet}>
       <ThemeSwatch />
+    </SettingsRow>
+    <SettingsRow label="Auto save" desc="Saves what you type every few seconds. Recommended.">
+      <Switch
+        checked={autoSaveEnabled.value}
+        aria-label="Auto save"
+        onCheckedChange={(v) => {
+          breadcrumb(`settings: auto save ${v ? "enabled" : "disabled"}`);
+          setAutoSaveEnabled(v);
+        }}
+      />
     </SettingsRow>
     <SettingsRow label="Note lines" desc="Ruled-paper lines under each line in the note editor.">
       <Switch

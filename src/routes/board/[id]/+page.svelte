@@ -16,6 +16,8 @@
   import Spinner from "$lib/components/ui/Spinner/Spinner.svelte";
   import { saveEntry } from "$lib/stores/entries.svelte";
   import { changedSince, snapshotOf } from "$lib/utils/entryChanged";
+  import { AUTOSAVE_MS, autosaveDue } from "$lib/utils/autosave";
+  import { autoSaveEnabled } from "$lib/stores/settings.svelte";
   import { boardTags } from "$lib/stores/tags.svelte";
   import { createBoard, getEntry } from "$lib/storage";
   import { breadcrumb } from "$lib/debug/log.svelte";
@@ -40,6 +42,8 @@
   onMount(() => {
     breadcrumb(`board page mounted, id=${id}`);
     load();
+    const autosaveTimer = setInterval(autosaveTick, AUTOSAVE_MS);
+    return () => clearInterval(autosaveTimer);
   });
 
   // Same session-unlock lifecycle as the note/todo editors — see
@@ -75,6 +79,7 @@
       if (existing && existing.type === "board") {
         board = existing;
         openedSnapshot = snapshotOf(existing);
+        savedSnapshot = openedSnapshot;
         syncToken = untrack(() => syncToken) + 1;
         breadcrumb(`board: loaded ${id}, ${existing.nodes.length} nodes, ${existing.edges.length} edges`);
       } else {
@@ -92,12 +97,22 @@
   // backed straight out, or the list would fill with empty boards.
   // the board as it was when it was opened (or when the Save button last said "Saved"): leaving says "Saved" if it has changed since
   let openedSnapshot: string | null = null;
+  // the entry as it was when it was last saved (any way of saving): the timed Auto save only has something to do when it differs
+  let savedSnapshot: string | null = null;
+
+  /** The timed Auto save: saves what was typed since the last save, when the switch is on (quick Settings). */
+  function autosaveTick() {
+    if (!autosaveDue({ enabled: autoSaveEnabled.value, relocking: relockCreds !== null, saved: savedSnapshot, now: snapshotOf(board) })) return;
+    breadcrumb("board: auto-saving while editing");
+    persist();
+  }
 
   /** Saves the board. True when it has changed since it was opened (so leaving can say "Saved"); `explicit` is the Save button. */
   function persist(explicit?: boolean): boolean {
     if (!board.title.trim() && board.nodes.length === 0) return false;
     const changed = changedSince(openedSnapshot, board);
     saveEntry(board);
+    savedSnapshot = snapshotOf(board);
     if (explicit === true) openedSnapshot = snapshotOf(board);
     return changed;
   }

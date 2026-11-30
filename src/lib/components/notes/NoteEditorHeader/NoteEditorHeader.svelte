@@ -8,8 +8,8 @@
   import Button from "$lib/components/ui/Button/Button.svelte";
   import Spinner from "$lib/components/ui/Spinner/Spinner.svelte";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
-  import { actionOrder } from "$lib/stores/actionOrder.svelte";
-  import { orderFor, NOTE_ACTIONS } from "$lib/utils/actionOrder";
+  import { actionHidden, actionOrder } from "$lib/stores/actionOrder.svelte";
+  import { visibleFor, NOTE_ACTIONS } from "$lib/utils/actionOrder";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
   import TagSelector from "$lib/components/shared/TagSelector/TagSelector.svelte";
   import { pushToast } from "$lib/stores/toast.svelte";
@@ -47,7 +47,7 @@
     onBack,
     currentPageIndex,
     onSwitchPage,
-    onAddPage,
+    onAddPages,
     onDeletePage,
     onRenamePage,
     onFindReplace,
@@ -70,7 +70,7 @@
     // PagesPanel.
     currentPageIndex: number;
     onSwitchPage: (index: number) => void;
-    onAddPage: () => void;
+    onAddPages: (names: (string | null)[]) => void;
     onDeletePage: (index: number) => void;
     onRenamePage: (index: number, name: string | null) => void;
     // Round 26: opens the docked find & replace bar. The bar needs the
@@ -478,7 +478,7 @@
   }
 
   // the rows of the Actions sheet, in the order chosen in Settings (the default order otherwise)
-  const actionRows = $derived(orderFor(NOTE_ACTIONS, actionOrder.value));
+  const actionRows = $derived(visibleFor(NOTE_ACTIONS, actionOrder.value, actionHidden.value));
 </script>
 
 <header class="editor-header" style={headerStyle}>
@@ -684,6 +684,9 @@
 
 <Sheet bind:open={moreOpen} side="bottom" title="Actions">
   <div class="action-list">
+    {#if actionRows.length === 0}
+      <p class="no-actions">All actions are turned off. Turn some on in Settings → Actions.</p>
+    {/if}
     {#each actionRows as id (id)}
       {#if id === "reading"}{@render row_reading()}
       {:else if id === "pin"}{@render row_pin()}
@@ -709,7 +712,7 @@
 <NoteAiChatSheet bind:open={aiChatOpen} {note} onInsert={onInsertAnswer} />
 <WordCountSheet bind:open={wordCountOpen} {note} selectedText={wordCountSelection} />
 <DictionarySheet bind:open={dictionaryOpen} selectedText={dictionarySelection} />
-<PagesPanel bind:open={pagesOpen} {note} {currentPageIndex} {onSwitchPage} {onAddPage} {onDeletePage} {onRenamePage} />
+<PagesPanel bind:open={pagesOpen} {note} {currentPageIndex} {onSwitchPage} {onAddPages} {onDeletePage} {onRenamePage} />
 
 <ThemeSectionsSheet
   bind:open={themeSheetOpen}
@@ -756,6 +759,12 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+  }
+  .no-actions {
+    margin: 0;
+    padding: var(--space-4);
+    font-size: 14px;
+    color: var(--text-faint);
   }
   .action-list {
     display: flex;

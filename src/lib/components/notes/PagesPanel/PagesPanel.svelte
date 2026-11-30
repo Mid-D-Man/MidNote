@@ -8,12 +8,13 @@
   // at out from under yourself is the confusing case; page 1 is
   // deletable like any other page once you've switched off it (see the
   // route's deletePage, which promotes the next page into its place).
-  // Pages default to auto-numbered ("Page 1", "Page 2", ...) but can be
+  // Add Page asks for a name (the next "Page N" is filled in) and how many to make (AddPagesForm.svelte). Pages default to auto-numbered ("Page 1", "Page 2", ...) but can be
   // renamed via the pencil icon on each row (page 1 included, through
   // note.page1Name) — leaving the rename field blank reverts to the
   // auto-numbered name.
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
+  import AddPagesForm from "$lib/components/notes/PagesPanel/AddPagesForm.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { Note } from "$lib/types/entry";
 
@@ -22,7 +23,7 @@
     note,
     currentPageIndex,
     onSwitchPage,
-    onAddPage,
+    onAddPages,
     onDeletePage,
     onRenamePage,
   }: {
@@ -31,7 +32,8 @@
     // 0 = note.content ("Page 1"), 1+ = note.pages[index - 1].
     currentPageIndex: number;
     onSwitchPage: (index: number) => void;
-    onAddPage: () => void;
+    // The names of the pages to add, in order (null = numbered by place: "Page N"). The first of them is shown.
+    onAddPages: (names: (string | null)[]) => void;
     onDeletePage: (index: number) => void;
     // index 0 renames note.page1Name; 1+ renames note.pages[index-1].name.
     // Pass null (or a blank/whitespace-only string) to revert to the
@@ -63,9 +65,9 @@
     open = false;
   }
 
-  function handleAdd() {
-    breadcrumb("pages panel: add page tapped");
-    onAddPage();
+  function handleAdd(names: (string | null)[]) {
+    breadcrumb(`pages panel: ${names.length} page(s) added`);
+    onAddPages(names);
     open = false;
   }
 
@@ -156,12 +158,7 @@
     {/each}
   </div>
 
-  <button type="button" class="add-page-btn" aria-label="Add page" onclick={handleAdd}>
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-    Add Page
-  </button>
+  <AddPagesForm {totalPages} onAdd={handleAdd} />
 </Sheet>
 
 <ConfirmDialog
@@ -242,23 +239,5 @@
   }
   .delete-btn:hover {
     color: var(--danger);
-  }
-  .add-page-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    width: 100%;
-    padding: var(--space-3);
-    background: transparent;
-    border: 1px dashed var(--hairline);
-    border-radius: var(--radius-sm);
-    color: var(--accent);
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .add-page-btn:hover {
-    background: var(--surface-raised);
   }
 </style>

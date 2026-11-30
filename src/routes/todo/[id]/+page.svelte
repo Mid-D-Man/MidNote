@@ -9,6 +9,8 @@
   import TodoAnnotationsSidebar from "$lib/components/todos/TodoAnnotationsSidebar/TodoAnnotationsSidebar.svelte";
   import { saveEntry } from "$lib/stores/entries.svelte";
   import { changedSince, snapshotOf } from "$lib/utils/entryChanged";
+  import { AUTOSAVE_MS, autosaveDue } from "$lib/utils/autosave";
+  import { autoSaveEnabled } from "$lib/stores/settings.svelte";
   import { todoTags, sync as syncTags } from "$lib/stores/tags.svelte";
   import { createTodo, getEntry, generateId } from "$lib/storage";
   import { breadcrumb } from "$lib/debug/log.svelte";
@@ -32,6 +34,8 @@
     breadcrumb(`todo page mounted, id=${id}`);
     syncTags();
     load();
+    const autosaveTimer = setInterval(autosaveTick, AUTOSAVE_MS);
+    return () => clearInterval(autosaveTimer);
   });
 
   // SECURITY FIX — same issue and same fix as note/[id]/+page.svelte's
@@ -82,6 +86,7 @@
       if (existing && existing.type === "todo") {
         todo = existing;
         openedSnapshot = snapshotOf(existing);
+        savedSnapshot = openedSnapshot;
         currentCategory = untrack(() => todo.categories[0]) ?? "Steps";
         breadcrumb(
           `todo: loaded ${id}, ${untrack(() => todo.steps.length)} steps, ${untrack(() => todo.categories.length)} categories`
@@ -98,12 +103,22 @@
 
   // the todo as it was when it was opened (or when the Save button last said "Saved"): leaving says "Saved" if it has changed since
   let openedSnapshot: string | null = null;
+  // the entry as it was when it was last saved (any way of saving): the timed Auto save only has something to do when it differs
+  let savedSnapshot: string | null = null;
+
+  /** The timed Auto save: saves what was typed since the last save, when the switch is on (quick Settings). */
+  function autosaveTick() {
+    if (!autosaveDue({ enabled: autoSaveEnabled.value, relocking: relockCreds !== null, saved: savedSnapshot, now: snapshotOf(todo) })) return;
+    breadcrumb("todo: auto-saving while editing");
+    persist();
+  }
 
   /** Saves the todo. True when it has changed since it was opened (so leaving can say "Saved"); `explicit` is the Save button. */
   function persist(explicit?: boolean): boolean {
     if (!todo.title.trim() && todo.steps.length === 0) return false;
     const changed = changedSince(openedSnapshot, todo);
     saveEntry(todo);
+    savedSnapshot = snapshotOf(todo);
     if (explicit === true) openedSnapshot = snapshotOf(todo);
     return changed;
   }

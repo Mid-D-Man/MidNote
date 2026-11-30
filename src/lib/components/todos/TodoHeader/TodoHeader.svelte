@@ -7,8 +7,8 @@
   import Button from "$lib/components/ui/Button/Button.svelte";
   import Spinner from "$lib/components/ui/Spinner/Spinner.svelte";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
-  import { actionOrder } from "$lib/stores/actionOrder.svelte";
-  import { orderFor, TODO_ACTIONS } from "$lib/utils/actionOrder";
+  import { actionHidden, actionOrder } from "$lib/stores/actionOrder.svelte";
+  import { visibleFor, TODO_ACTIONS } from "$lib/utils/actionOrder";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
   import TagSelector from "$lib/components/shared/TagSelector/TagSelector.svelte";
   import ThemeSectionsSheet from "$lib/components/shared/ThemeSectionsSheet/ThemeSectionsSheet.svelte";
@@ -279,7 +279,7 @@
   }
 
   // the rows of the Actions sheet, in the order chosen in Settings (the default order otherwise)
-  const actionRows = $derived(orderFor(TODO_ACTIONS, actionOrder.value));
+  const actionRows = $derived(visibleFor(TODO_ACTIONS, actionOrder.value, actionHidden.value));
 </script>
 
 <header class="todo-header" style={headerStyle}>
@@ -421,6 +421,9 @@
 
 <Sheet bind:open={moreOpen} side="bottom" title="Actions">
   <div class="action-list">
+    {#if actionRows.length === 0}
+      <p class="no-actions">All actions are turned off. Turn some on in Settings → Actions.</p>
+    {/if}
     <!-- Round 39: no Comments row here. Comments are a note feature (one list per page);
          a todo has no pages. Existing comments in saved todos stay in storage, hidden. -->
     {#each actionRows as id (id)}
@@ -480,6 +483,12 @@
     align-items: center;
     gap: var(--space-1);
     flex-wrap: wrap;
+  }
+  .no-actions {
+    margin: 0;
+    padding: var(--space-4);
+    font-size: 14px;
+    color: var(--text-faint);
   }
   .action-list {
     display: flex;

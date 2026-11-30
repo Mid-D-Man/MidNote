@@ -33,6 +33,8 @@
   import { detectFormat, rawNoteText, type ReadingFormat } from "$lib/utils/readingFormat";
   import { saveEntry } from "$lib/stores/entries.svelte";
   import { changedSince, snapshotOf } from "$lib/utils/entryChanged";
+  import { AUTOSAVE_MS, autosaveDue } from "$lib/utils/autosave";
+  import { autoSaveEnabled } from "$lib/stores/settings.svelte";
   import { noteTags, sync as syncTags } from "$lib/stores/tags.svelte";
   import { fontSize } from "$lib/stores/settings.svelte";
   import { createNote, getEntry, generateId } from "$lib/storage";
@@ -236,7 +238,9 @@
     };
     document.addEventListener("visibilitychange", saveIfHidden);
     window.addEventListener("pagehide", saveOnPagehide);
+    const autosaveTimer = setInterval(autosaveTick, AUTOSAVE_MS);
     return () => {
+      clearInterval(autosaveTimer);
       document.removeEventListener("visibilitychange", saveIfHidden);
       window.removeEventListener("pagehide", saveOnPagehide);
     };
@@ -299,6 +303,7 @@
       if (existing && existing.type === "regular") {
         note = existing;
         openedSnapshot = snapshotOf(existing);
+        savedSnapshot = openedSnapshot;
         syncToken = untrack(() => syncToken) + 1;
         breadcrumb(`note: loaded ${id}`);
       } else {
@@ -313,6 +318,15 @@
 
   // the note as it was when it was opened (or when the Save button last said "Saved"): leaving says "Saved" if it has changed since
   let openedSnapshot: string | null = null;
+  // the entry as it was when it was last saved (any way of saving): the timed Auto save only has something to do when it differs
+  let savedSnapshot: string | null = null;
+
+  /** The timed Auto save: saves what was typed since the last save, when the switch is on (quick Settings). */
+  function autosaveTick() {
+    if (!autosaveDue({ enabled: autoSaveEnabled.value, relocking: relockCreds !== null, saved: savedSnapshot, now: snapshotOf(note) })) return;
+    breadcrumb("note: auto-saving while editing");
+    persist();
+  }
 
   /** Saves the note. True when it has changed since it was opened (so leaving can say "Saved"); `explicit` is the Save button. */
   function persist(explicit?: boolean): boolean {
@@ -326,6 +340,7 @@
     if (!note.title.trim() && !hasAnyContent) return false;
     const changed = changedSince(openedSnapshot, note);
     saveEntry(note);
+    savedSnapshot = snapshotOf(note);
     if (explicit === true) openedSnapshot = snapshotOf(note); // the Save button has just said so
     return changed;
   }
@@ -347,11 +362,13 @@
     syncToken = untrack(() => syncToken) + 1;
   }
 
-  function addPage() {
+  // Adds one or several empty pages (the Pages sheet asks for their names first) and goes to the first of them.
+  function addPages(names: (string | null)[]) {
+    if (names.length === 0) return;
     persist();
-    const newPage = { id: generateId(), content: "", name: null };
-    note.pages = [...note.pages, newPage];
-    currentPageIndex = note.pages.length; // the page just added
+    const firstIndex = note.pages.length + 1; // the first page being added
+    note.pages = [...note.pages, ...names.map((name) => ({ id: generateId(), content: "", name }))];
+    currentPageIndex = firstIndex;
     syncToken = untrack(() => syncToken) + 1;
     saveEntry(note);
   }
@@ -534,7 +551,7 @@
       onBack={() => goto("/")}
       {currentPageIndex}
       onSwitchPage={switchToPage}
-      onAddPage={addPage}
+      onAddPages={addPages}
       onDeletePage={deletePage}
       onRenamePage={renamePage}
       onFindReplace={openFind}
