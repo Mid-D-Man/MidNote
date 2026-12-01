@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="720" viewBox="0 0 360 720" preserveAspectRatio="xMidYMid slice">
+<!-- PLACEHOLDER art made up by Claude. Replace this file with your own drawing (same file name), or change src in src/lib/utils/builtinImages.ts. -->
+<defs><radialGradient id="a"><stop offset="0" stop-color="#34d399" stop-opacity="0.8"/><stop offset="1" stop-color="#34d399" stop-opacity="0"/></radialGradient><radialGradient id="b"><stop offset="0" stop-color="#a78bfa" stop-opacity="0.7"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0"/></radialGradient></defs>
+<rect width="360" height="720" fill="#022c22"/><ellipse cx="90" cy="220" rx="200" ry="110" fill="url(#a)"/><ellipse cx="280" cy="470" rx="220" ry="130" fill="url(#b)"/>
+</svg>

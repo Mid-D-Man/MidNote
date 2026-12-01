@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="240" viewBox="0 0 720 240" preserveAspectRatio="xMidYMid slice">
+<!-- PLACEHOLDER art made up by Claude. Replace this file with your own drawing (same file name), or change src in src/lib/utils/builtinImages.ts. -->
+<defs></defs>
+<rect width="720" height="240" fill="#fefce8"/><line x1="0" y1="40" x2="720" y2="40" stroke="#d6d3a8" stroke-width="2"/><line x1="0" y1="76" x2="720" y2="76" stroke="#d6d3a8" stroke-width="2"/><line x1="0" y1="112" x2="720" y2="112" stroke="#d6d3a8" stroke-width="2"/><line x1="0" y1="148" x2="720" y2="148" stroke="#d6d3a8" stroke-width="2"/><line x1="0" y1="184" x2="720" y2="184" stroke="#d6d3a8" stroke-width="2"/><line x1="0" y1="220" x2="720" y2="220" stroke="#d6d3a8" stroke-width="2"/><line x1="70" y1="0" x2="70" y2="240" stroke="#fca5a5" stroke-width="2"/>
+</svg>

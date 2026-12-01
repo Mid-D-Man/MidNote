@@ -7,6 +7,7 @@
   // ThemeSectionsSheet.svelte, which is the only current caller.
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import { ICON_PRESETS } from "$lib/utils/themePalette";
+  import { BUILTIN_ICONS } from "$lib/utils/builtinImages";
   import { customIcons, addCustomIcon, removeCustomIcon } from "$lib/stores/customIcons.svelte";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
@@ -98,6 +99,21 @@
       {/each}
     </div>
 
+    <div class="section-label">Built-in</div>
+    <div class="swatch-grid">
+      {#each BUILTIN_ICONS as b (b.id)}
+        <button
+          type="button"
+          class="swatch builtin-swatch"
+          class:active={value?.kind === "custom" && value.customIconId === b.id}
+          style={`background-image:url(${b.src})`}
+          aria-label={`Built-in ${b.label}`}
+          title={b.label}
+          onclick={() => pickCustom(b.id)}
+        ></button>
+      {/each}
+    </div>
+
     <div class="section-label">Your uploads</div>
     <p class="upload-hint">Any photo works. It's cropped to a square.</p>
     <div class="swatch-grid">
@@ -184,6 +200,10 @@
   .swatch.active {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-wash);
+  }
+  .swatch.builtin-swatch {
+    background-size: 70% 70%;
+    background-repeat: no-repeat;
   }
   .swatch.none-swatch {
     background: linear-gradient(45deg, transparent 47%, var(--text-faint) 47%, var(--text-faint) 53%, transparent 53%), var(--surface);

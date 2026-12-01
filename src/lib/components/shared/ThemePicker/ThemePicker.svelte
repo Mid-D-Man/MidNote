@@ -12,7 +12,11 @@
   // list, not from a toolbar, so it follows CardOverflowMenu's existing
   // pattern instead: close the sheet you're in, open this one.
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
+  import ColorWheel from "$lib/components/shared/ColorWheel/ColorWheel.svelte";
   import { THEME_PRESETS } from "$lib/utils/themePalette";
+  import type { BuiltinImage } from "$lib/utils/builtinImages";
+  import { isHexThemeName } from "$lib/utils/colorWheel";
+  import { loadRecentColors, rememberColor } from "$lib/utils/themeColors";
   import { customThemes, addCustomTheme, removeCustomTheme } from "$lib/stores/customThemes.svelte";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
@@ -24,6 +28,7 @@
     value,
     onChange,
     allowCustom = true,
+    builtins = [],
   }: {
     open?: boolean;
     title?: string;
@@ -38,10 +43,31 @@
     // other call site (header theme, landing page header/body) keeps
     // the default of true, unchanged from before this prop existed.
     allowCustom?: boolean;
+    // The pictures that come with the app for this slot (utils/builtinImages.ts): header themes for the header slot, page
+    // backgrounds for the body slot. Shown (like uploads) only when allowCustom is true.
+    builtins?: BuiltinImage[];
   } = $props();
 
   let fileInput = $state<HTMLInputElement | null>(null);
   let uploading = $state(false);
+  let wheelOpen = $state(false);
+  let recent = $state<string[]>([]);
+
+  // The colour on the wheel in use here, if the current theme is one (a preset whose name is "#rrggbb").
+  const activeHex = $derived(value.kind === "preset" && isHexThemeName(value.name) ? value.name : null);
+
+  function toggleWheel() {
+    wheelOpen = !wheelOpen;
+    if (wheelOpen) recent = loadRecentColors();
+  }
+
+  function pickColor(hex: string) {
+    breadcrumb(`theme picker: wheel colour "${hex}" selected`);
+    recent = rememberColor(hex);
+    onChange({ kind: "preset", name: hex, customThemeId: null });
+    wheelOpen = false;
+    open = false;
+  }
 
   function pickPreset(name: string) {
     breadcrumb(`theme picker: preset "${name}" selected`);
@@ -108,7 +134,31 @@
           onclick={() => pickPreset(preset.name)}
         ></button>
       {/each}
+      {#if activeHex}
+        <button type="button" class="swatch active" style={`background:${activeHex}`} aria-label={`Custom colour ${activeHex}`} title={activeHex} onclick={() => pickColor(activeHex)}></button>
+      {/if}
+      <button type="button" class="swatch wheel-swatch" class:active={wheelOpen} aria-label="Pick a custom colour" title="Pick any colour" aria-expanded={wheelOpen} onclick={toggleWheel}></button>
     </div>
+    {#if wheelOpen}
+      <ColorWheel value={activeHex ?? "#3b82f6"} {recent} onPick={pickColor} />
+    {/if}
+
+    {#if allowCustom && builtins.length > 0}
+      <div class="section-label">Built-in</div>
+      <div class="swatch-grid">
+        {#each builtins as b (b.id)}
+          <button
+            type="button"
+            class="swatch"
+            class:active={value.kind === "custom" && value.customThemeId === b.id}
+            style={`background-image:url(${b.src})`}
+            aria-label={`Built-in ${b.label}`}
+            title={b.label}
+            onclick={() => pickCustom(b.id)}
+          ></button>
+        {/each}
+      </div>
+    {/if}
 
     {#if allowCustom}
       <div class="section-label">Your uploads</div>
@@ -192,6 +242,9 @@
   .swatch.active {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-wash);
+  }
+  .swatch.wheel-swatch {
+    background: radial-gradient(circle closest-side, #ffffff, rgba(255, 255, 255, 0) 90%), conic-gradient(from 0deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
   }
   .swatch.none-swatch {
     background: linear-gradient(45deg, transparent 47%, var(--text-faint) 47%, var(--text-faint) 53%, transparent 53%), var(--surface);

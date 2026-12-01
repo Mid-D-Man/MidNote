@@ -10,6 +10,8 @@
 // entry.ts's NO_THEME. It resolves to `color: null`, meaning "don't
 // override the surface's default background at all."
 import type { CustomIcon, CustomTheme, IconRef, ThemeRef } from "$lib/types/entry";
+import { builtinIconImage, builtinThemeImage } from "$lib/utils/builtinImages";
+import { isHexThemeName } from "$lib/utils/colorWheel";
 
 export interface ThemePreset {
   name: string;
@@ -30,7 +32,10 @@ export const THEME_PRESETS: ThemePreset[] = [
   { name: "slate", label: "Slate", color: "#64748b" },
 ];
 
+// A preset NAME is either one of the names above or, since the colour wheel (Round AO), a colour written "#rrggbb": the
+// ThemeRef is still { kind: "preset", name }, so no entry field, sync, backup or index changed for it.
 export function getPresetColor(name: string): string | null {
+  if (isHexThemeName(name)) return name.toLowerCase();
   return THEME_PRESETS.find((p) => p.name === name)?.color ?? null;
 }
 
@@ -86,7 +91,9 @@ export function resolveIcon(icon: IconRef | null | undefined, customIcons: Custo
     const found = customIcons.find((c) => c.id === icon.customIconId);
     // Referenced custom icon was deleted out from under this entry —
     // fall back to no icon rather than throwing or showing a broken image.
-    return found ? { kind: "custom", dataUrl: found.data } : { kind: "none" };
+    if (found) return { kind: "custom", dataUrl: found.data };
+    const built = builtinIconImage(icon.customIconId);
+    return built ? { kind: "custom", dataUrl: built.src } : { kind: "none" };
   }
   const glyph = ICON_PRESETS.find((p) => p.name === icon.name)?.glyph;
   return glyph ? { kind: "preset", glyph } : { kind: "none" };
@@ -152,7 +159,11 @@ export function resolveTheme(theme: ThemeRef | null | undefined, customThemes: C
     // Referenced custom theme was deleted out from under this entry —
     // fall back to no theme rather than throwing or showing a broken
     // image icon.
-    return found ? { kind: "image", dataUrl: found.data, textColor: found.textColor ?? "#ffffff" } : { kind: "none" };
+    if (found) return { kind: "image", dataUrl: found.data, textColor: found.textColor ?? "#ffffff" };
+    // One of the pictures that ship with the app (utils/builtinImages.ts): `dataUrl` is then a path inside the app, which
+    // every caller puts into url(...) exactly like an upload's data URL.
+    const built = builtinThemeImage(theme.customThemeId);
+    return built ? { kind: "image", dataUrl: built.src, textColor: built.textColor } : { kind: "none" };
   }
   const color = getPresetColor(theme.name ?? "none");
   return color ? { kind: "color", color } : { kind: "none" };

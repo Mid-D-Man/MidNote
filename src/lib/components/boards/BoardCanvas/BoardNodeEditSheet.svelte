@@ -14,6 +14,7 @@
 <script lang="ts">
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import { customIcons, addCustomIcon } from "$lib/stores/customIcons.svelte";
+  import { BUILTIN_ICONS } from "$lib/utils/builtinImages";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { BoardNode } from "$lib/types/entry";
@@ -118,6 +119,17 @@
         <div class="field">
           <span class="field-label">Image</span>
           <div class="swatch-grid">
+            {#each BUILTIN_ICONS as b (b.id)}
+              <button
+                type="button"
+                class="swatch"
+                class:active={customIconId === b.id}
+                style="background-image:url({b.src}); background-size: 70% 70%; background-repeat: no-repeat"
+                aria-label="Use built-in {b.label}"
+                title={b.label}
+                onclick={() => (customIconId = b.id)}
+              ></button>
+            {/each}
             {#each customIcons as ci (ci.id)}
               <button
                 type="button"

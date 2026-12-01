@@ -23,6 +23,7 @@
   import { resolveTheme, resolveIcon } from "$lib/utils/themePalette";
   import { customThemes } from "$lib/stores/customThemes.svelte";
   import { customIcons } from "$lib/stores/customIcons.svelte";
+  import { BUILTIN_BACKGROUNDS, BUILTIN_THEMES } from "$lib/utils/builtinImages";
   import type { IconRef, ThemeRef } from "$lib/types/entry";
 
   let {
@@ -157,9 +158,9 @@
   </div>
 </Sheet>
 
-<ThemePicker bind:open={headerPickerOpen} title="Header theme" value={headerTheme} onChange={onHeaderChange} />
+<ThemePicker bind:open={headerPickerOpen} title="Header theme" value={headerTheme} onChange={onHeaderChange} builtins={BUILTIN_THEMES} />
 {#if showBody}
-  <ThemePicker bind:open={bodyPickerOpen} title="Body theme" value={bodyTheme!} onChange={(v) => onBodyChange?.(v)} allowCustom={bodyAllowCustom} />
+  <ThemePicker bind:open={bodyPickerOpen} title="Body theme" value={bodyTheme!} onChange={(v) => onBodyChange?.(v)} allowCustom={bodyAllowCustom} builtins={BUILTIN_BACKGROUNDS} />
 {/if}
 {#if showIcon}
   <IconPicker bind:open={iconPickerOpen} title="Icon" value={icon ?? null} onChange={(v) => onIconChange?.(v)} />

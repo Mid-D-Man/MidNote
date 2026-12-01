@@ -11,10 +11,11 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import { customIcons } from "$lib/stores/customIcons.svelte";
+  import { builtinIconImage } from "$lib/utils/builtinImages";
 
   let { data, selected }: NodeProps & { data: { label: string; customIconId: string | null } } = $props();
 
-  const image = $derived(data.customIconId ? (customIcons.find((c) => c.id === data.customIconId)?.data ?? null) : null);
+  const image = $derived(data.customIconId ? (customIcons.find((c) => c.id === data.customIconId)?.data ?? builtinIconImage(data.customIconId)?.src ?? null) : null);
 </script>
 
 <div class="board-node" class:selected>

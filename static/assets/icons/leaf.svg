@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<!-- PLACEHOLDER art made up by Claude. Replace this file with your own drawing (same file name), or change src in src/lib/utils/builtinImages.ts. -->
+<path d="M20 108 C20 50 60 16 112 16 C112 68 76 108 20 108 Z" fill="#22c55e" stroke="#15803d" stroke-width="4" stroke-linejoin="round"/><path d="M24 104 C50 76 74 52 100 28" fill="none" stroke="#15803d" stroke-width="4" stroke-linecap="round"/>
+</svg>
