@@ -404,6 +404,11 @@ if (process.env.SMOKE_BACKUP_CRYPTO) {
 //                    settingsOldLimit = the tags SQL update was not run (every value, the tag list too, is limited to 2000 characters).
 //                    POST /rest/v1/rpc/midnote_merge_settings merges like the real function; the server's settings are
 //                    mirrored in globalThis.__settingsRows as "key|value|stamp".
+//                    Round AN (picture sync): media = pictures the server already holds ([{ id, kind, data, width?, height?, textColor?,
+//                    createdAt, purged? }]), mediaMissing = the SQL was never run (404), status.media = forced http status.
+//                    GET /rest/v1/midnote_media (index without data, or select=id,data&id=in.(...)) and POST /rest/v1/rpc/midnote_push_media
+//                    follow supabase/midnote-008-media-sync.sql (40 pictures, 4 MiB, 600000 per picture, delete markers); the rows
+//                    are mirrored in globalThis.__mediaRows as "id|kind|live-or-purged|size".
 // The stand-in server checks PKCE for real: the code only trades for a session when
 // base64url(sha256(code_verifier)) equals the challenge the app sent, so a wrong hash,
 // encoding or verifier fails the scenario.
@@ -503,6 +508,54 @@ if (process.env.SMOKE_ONLINE) {
       }
       globalThis.__settingsRows.splice(0, globalThis.__settingsRows.length, ...Object.entries(sync.settings).sort().map(([k, w]) => `${k}|${w.v}|${w.t}`));
       return json(200, sync.settings);
+    }
+    if (u.pathname === "/rest/v1/midnote_media" || u.pathname === "/rest/v1/rpc/midnote_push_media") {
+      // Round AN: pictures. Same rules as supabase/midnote-008-media-sync.sql.
+      if (spec.sync.mediaMissing) return u.pathname.includes("/rpc/") ? json(404, { code: "PGRST202", message: "Could not find the function public.midnote_push_media(p_items) in the schema cache" }) : json(404, { code: "PGRST205", message: "Could not find the table 'public.midnote_media' in the schema cache" });
+      if (spec.sync.status?.media) return json(spec.sync.status.media, { message: "fake server trouble" });
+      if (!sync.media) {
+        sync.media = new Map();
+        for (const m of spec.sync.media ?? []) sync.media.set(m.id, { id: m.id, kind: m.kind, data: m.purged ? null : m.data, size: m.purged ? 0 : m.data.length, width: m.width ?? null, height: m.height ?? null, text_color: m.textColor ?? null, created_at: m.createdAt, purged: m.purged === true });
+      }
+      const mirror = () => (globalThis.__mediaRows = [...sync.media.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map((r) => `${r.id}|${r.kind}|${r.purged ? "purged" : "live"}|${r.size}`));
+      mirror();
+      const DATA = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+      if (init.method === "GET") {
+        const sel = u.searchParams.get("select") ?? "";
+        if (sel.includes("data")) {
+          const m = /^in\.\((.*)\)$/.exec(u.searchParams.get("id") ?? "");
+          if (!m || u.searchParams.get("purged") !== "eq.false") return json(400, { code: "PGRST100", message: "bad filter" });
+          const ids = new Set(m[1].split(","));
+          return json(200, [...sync.media.values()].filter((r) => ids.has(r.id) && !r.purged).map((r) => ({ id: r.id, data: r.data })));
+        }
+        return json(200, [...sync.media.values()].map(({ data, ...rest }) => rest));
+      }
+      const items = JSON.parse(init.body).p_items;
+      if (!Array.isArray(items)) return json(400, { code: "22023", message: "items must be a JSON array" });
+      if (items.length > 10) return json(400, { code: "54000", message: "too many pictures in one call (max 10)" });
+      const live = () => [...sync.media.values()].filter((r) => !r.purged);
+      const results = [];
+      for (const it of items) {
+        let st = "invalid";
+        const cur = sync.media.get(it?.id);
+        if (it && typeof it.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(it.id) && (it.kind === "theme" || it.kind === "icon")) {
+          if (it.purged === true) {
+            if (cur && !cur.purged) Object.assign(cur, { data: null, size: 0, purged: true });
+            else if (!cur) sync.media.set(it.id, { id: it.id, kind: it.kind, data: null, size: 0, width: null, height: null, text_color: null, created_at: new Date().toISOString(), purged: true });
+            st = "deleted";
+          } else if (cur) st = cur.purged ? "deleted" : "exists";
+          else if (typeof it.data === "string" && DATA.test(it.data) && it.data.length <= 600000) {
+            if (live().length + 1 > 40 || live().reduce((n, r) => n + r.size, 0) + it.data.length > 4 * 1024 * 1024) st = "full";
+            else {
+              sync.media.set(it.id, { id: it.id, kind: it.kind, data: it.data, size: it.data.length, width: it.width ?? null, height: it.height ?? null, text_color: it.text_color ?? null, created_at: it.created_at ?? new Date().toISOString(), purged: false });
+              st = "added";
+            }
+          }
+        }
+        results.push({ id: it?.id ?? null, status: st });
+      }
+      mirror();
+      return json(200, { results, count: live().length, bytes: live().reduce((n, r) => n + r.size, 0) });
     }
     if (u.pathname === "/rest/v1/midnote_entries" && init.method === "GET") {
       if (spec.sync.status?.pull) return json(spec.sync.status.pull, { message: "fake server trouble" });

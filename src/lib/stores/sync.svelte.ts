@@ -22,6 +22,8 @@ import { cancelReminderSilently, syncReminderSilently } from "$lib/utils/reminde
 import { countPending, emptyState, nextAutoTime, parseState, runSync, type SyncDeps, type SyncResult, type SyncState } from "$lib/online/syncEngine";
 import { RestSyncRemote } from "$lib/online/syncRemote";
 import { settingsNote, syncSettings } from "$lib/stores/settingsSync.svelte";
+import { syncMedia } from "$lib/stores/mediaSync.svelte";
+import { describeMedia } from "$lib/utils/mediaSync";
 import { describeResult, describeRestore } from "$lib/online/syncMessages";
 
 const STATE_KEY = "midnote:sync-state";
@@ -308,6 +310,9 @@ export function syncNow(opts: SyncNowOptions = {}): Promise<SyncOutcome> {
     let note = "";
     if ((result.status === "ok" || result.status === "partial") && !deps.shouldStop?.()) {
       note = settingsNote(await syncSettings(deps.remote as RestSyncRemote, { pullOnly: opts.pullOnly }));
+      // The pictures step: the uploaded themes and icons, with its own switch. Same rule: it only adds a few words.
+      const pictures = describeMedia(await syncMedia(deps.remote as RestSyncRemote, { pullOnly: opts.pullOnly }));
+      if (pictures) note = `${note} ${pictures}`.trim();
     }
     syncStatus.settingsNote = note;
     const d0 = opts.restore ? describeRestore(result) : describeResult(result);

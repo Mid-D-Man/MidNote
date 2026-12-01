@@ -13,6 +13,7 @@
   import SettingsRow from "$lib/components/settings/SettingsRow.svelte";
   import { syncStatus, syncPrefs, syncNow, restoreFromCloud, adoptThisAccount, refreshWaiting, setAutoSync } from "$lib/stores/sync.svelte";
   import { settingsSyncPrefs, setSettingsSync } from "$lib/stores/settingsSync.svelte";
+  import { mediaSyncPrefs, setMediaSync } from "$lib/stores/mediaSync.svelte";
   import { formatWhen } from "$lib/online/syncMessages";
   import { onMount } from "svelte";
 
@@ -50,6 +51,9 @@
   </SettingsRow>
   <SettingsRow label="Sync my settings" desc={settingsSyncPrefs.on ? "On: your settings follow you to your other phones." : "Off: this phone's settings stay on this phone."}>
     <Switch checked={settingsSyncPrefs.on} aria-label="Sync my settings" onCheckedChange={(v) => setSettingsSync(v)} />
+  </SettingsRow>
+  <SettingsRow label="Sync my pictures" desc={mediaSyncPrefs.on ? "On: your uploaded themes and icons follow you to your other phones." : "Off: uploaded pictures stay on this phone."}>
+    <Switch checked={mediaSyncPrefs.on} aria-label="Sync my pictures" onCheckedChange={(v) => setMediaSync(v)} />
   </SettingsRow>
   {#if syncStatus.settingsNote}
     <p class="fine" role="status">{syncStatus.settingsNote}</p>

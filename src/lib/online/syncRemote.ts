@@ -9,6 +9,7 @@
 // whole expression is then percent-encoded.
 import { AuthError, type HttpResponse } from "$lib/online/authClient";
 import { SettingsSyncError, type SettingsWire } from "$lib/utils/settingsSync";
+import { MediaSyncError, SAFE_MEDIA_ID, type PushAnswer, type PushPicture, type RemotePicture } from "$lib/utils/mediaSync";
 import { SyncError, type PullCursor, type PushResult, type PushRow, type RemoteRow, type SyncRemote } from "$lib/online/syncEngine";
 
 export type RequestFn = (path: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<HttpResponse>;
@@ -105,6 +106,94 @@ export class RestSyncRemote implements SyncRemote {
     })();
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new SettingsSyncError("server", "The server's answer wasn't readable");
     return parsed;
+  }
+
+  // ------------------------------------------------------------------------------------------------ pictures (Round AN)
+  // supabase/midnote-008-media-sync.sql. Reads go to the table (row level security), writes to midnote_push_media.
+
+  private mediaFail(e: unknown): never {
+    if (e instanceof SyncError) {
+      // Not installed yet (the SQL has not been run): not an error to shout about, the notes still sync.
+      if (e.kind === "server" && /isn't set up/i.test(e.message)) throw new MediaSyncError("unavailable", "Picture sync isn't set up on the server yet");
+      throw new MediaSyncError(e.kind, e.message);
+    }
+    throw e;
+  }
+
+  private async mediaRead(path: string): Promise<unknown[]> {
+    let text: string;
+    try {
+      text = await this.call(path, { method: "GET" });
+    } catch (e) {
+      return this.mediaFail(e);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new MediaSyncError("server", "The server's answer wasn't readable");
+    }
+    if (!Array.isArray(parsed)) throw new MediaSyncError("server", "The server's answer wasn't readable");
+    return parsed;
+  }
+
+  /** Every picture row the account has, without the picture itself. */
+  async mediaIndex(): Promise<RemotePicture[]> {
+    const rows = await this.mediaRead("rest/v1/midnote_media?select=id,kind,size,width,height,text_color,created_at,purged&order=created_at.asc,id.asc&limit=1000");
+    const out: RemotePicture[] = [];
+    for (const r of rows) {
+      const o = r as Record<string, unknown>;
+      if (!o || typeof o.id !== "string" || !SAFE_MEDIA_ID.test(o.id) || (o.kind !== "theme" && o.kind !== "icon") || typeof o.created_at !== "string") continue;
+      out.push({
+        id: o.id,
+        kind: o.kind,
+        size: typeof o.size === "number" && Number.isFinite(o.size) ? o.size : 0,
+        width: typeof o.width === "number" ? o.width : null,
+        height: typeof o.height === "number" ? o.height : null,
+        textColor: typeof o.text_color === "string" ? o.text_color : null,
+        createdAt: o.created_at,
+        purged: o.purged === true,
+      });
+    }
+    return out;
+  }
+
+  /** The picture text of the given ids (only live pictures come back). */
+  async mediaFetch(ids: string[]): Promise<{ id: string; data: string }[]> {
+    const safe = ids.filter((id) => SAFE_MEDIA_ID.test(id));
+    if (safe.length === 0) return [];
+    const rows = await this.mediaRead(`rest/v1/midnote_media?select=id,data&purged=eq.false&id=in.(${safe.join(",")})`);
+    const out: { id: string; data: string }[] = [];
+    for (const r of rows) {
+      const o = r as Record<string, unknown>;
+      if (o && typeof o.id === "string" && typeof o.data === "string") out.push({ id: o.id, data: o.data });
+    }
+    return out;
+  }
+
+  /** Send pictures (at most 10) or delete markers. */
+  async mediaPush(items: PushPicture[]): Promise<PushAnswer[]> {
+    let text: string;
+    try {
+      text = await this.call("rest/v1/rpc/midnote_push_media", { method: "POST", body: JSON.stringify({ p_items: items }) });
+    } catch (e) {
+      return this.mediaFail(e);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new MediaSyncError("server", "The server's answer wasn't readable");
+    }
+    const results = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).results : undefined;
+    if (!Array.isArray(results)) throw new MediaSyncError("server", "The server's answer wasn't readable");
+    const known = ["added", "exists", "deleted", "full", "invalid"];
+    const out: PushAnswer[] = [];
+    for (const r of results) {
+      const o = r as Record<string, unknown>;
+      if (o && typeof o.id === "string") out.push({ id: o.id, status: (typeof o.status === "string" && known.includes(o.status) ? o.status : "invalid") as PushAnswer["status"] });
+    }
+    return out;
   }
 
   async push(rows: PushRow[]): Promise<PushResult[]> {

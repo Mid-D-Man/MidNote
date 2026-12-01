@@ -13,6 +13,7 @@ import * as storage from "$lib/storage";
 import { MediaCollection } from "$lib/utils/mediaCollection";
 import { openMediaBackend } from "$lib/utils/mediaDb";
 import { breadcrumb } from "$lib/debug/log.svelte";
+import { markPictureDeleted } from "$lib/utils/mediaDeleted";
 
 const collection = new MediaCollection<CustomTheme>({
   open: () => openMediaBackend<CustomTheme>("themes"),
@@ -47,6 +48,7 @@ export async function restoreCustomTheme(theme: CustomTheme): Promise<void> {
 }
 
 export function removeCustomTheme(id: string) {
+  markPictureDeleted("theme", id); // the cloud copy goes at the next sync
   void collection.remove(id); // leaves the list at once; the write follows
   sync();
 }

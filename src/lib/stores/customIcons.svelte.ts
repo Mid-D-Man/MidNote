@@ -10,6 +10,7 @@ import * as storage from "$lib/storage";
 import { MediaCollection } from "$lib/utils/mediaCollection";
 import { openMediaBackend } from "$lib/utils/mediaDb";
 import { breadcrumb } from "$lib/debug/log.svelte";
+import { markPictureDeleted } from "$lib/utils/mediaDeleted";
 
 const collection = new MediaCollection<CustomIcon>({
   open: () => openMediaBackend<CustomIcon>("icons"),
@@ -44,6 +45,7 @@ export async function restoreCustomIcon(icon: CustomIcon): Promise<void> {
 }
 
 export function removeCustomIcon(id: string) {
+  markPictureDeleted("icon", id); // the cloud copy goes at the next sync
   void collection.remove(id);
   sync();
 }
