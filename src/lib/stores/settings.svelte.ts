@@ -59,8 +59,8 @@ export function setDebugPanelVisible(visible: boolean) {
 // Defaults OFF: it's a new, real-device-unverified visual change, safer
 // to let people opt in from Settings than to change everyone's editor
 // look by default.
-// Auto save: the editors save what was typed every few seconds while open (utils/autosave.ts). On unless turned off here. Kept on
-// this phone only (it is not part of settings sync); only the OFF state is stored.
+// Auto save: the editors save what was typed every few seconds while open (utils/autosave.ts). On unless turned off here. Only the
+// OFF state is stored; the choice is part of settings sync (Round AP).
 const AUTO_SAVE_KEY = "midnote:auto-save";
 
 function loadAutoSaveEnabled(): boolean {
@@ -83,6 +83,7 @@ export function setAutoSaveEnabled(on: boolean) {
   } catch {
     /* storage blocked: the choice lasts until the page closes */
   }
+  stampSetting(AUTO_SAVE_KEY); // settings sync: this is the newest change to it
 }
 
 const NOTE_LINES_KEY = "midnote:note-lines";
@@ -252,4 +253,5 @@ export function reloadSyncedSettings() {
   appBodyTheme.value = loadAppBodyTheme();
   noteFont.value = loadNoteFont();
   listViewMode.value = loadListViewMode();
+  autoSaveEnabled.value = loadAutoSaveEnabled();
 }

@@ -1,7 +1,8 @@
 // The user's order for the Actions sheet rows (note, todo, board), and which actions they switched off, kept on this phone. The rules
 // (default order, repairing a saved order, moving a row, switching one off) are in utils/actionOrder.ts. Nothing is saved while the
-// order is the default and nothing is off.
+// order is the default and nothing is off. Both follow the person's account through settings sync (Round AP).
 import { DEFAULT_ACTION_ORDER, isDefaultOrder, moveAction, normalizeHidden, normalizeOrder, withHidden, type ActionId } from "$lib/utils/actionOrder";
+import { stampSetting } from "$lib/utils/settingsStamps";
 
 const KEY = "midnote:action-order";
 const HIDDEN_KEY = "midnote:action-hidden";
@@ -27,6 +28,7 @@ function save(next: ActionId[]): void {
   } catch {
     /* storage blocked: the order lasts until the page closes */
   }
+  stampSetting(KEY); // settings sync (Round AP): this is the newest change to it
 }
 
 /** Move one row up or down a place. */
@@ -61,6 +63,13 @@ function saveHidden(next: ActionId[]): void {
   } catch {
     /* storage blocked: the choice lasts until the page closes */
   }
+  stampSetting(HIDDEN_KEY); // settings sync (Round AP): this is the newest change to it
+}
+
+/** Settings sync (Round AP): the order and the switched-off list may have arrived from the cloud: read them again from storage. */
+export function reloadActionOrder(): void {
+  actionOrder.value = read();
+  actionHidden.value = readHidden();
 }
 
 /** Switch an action off (the Actions sheets leave it out) or back on. */

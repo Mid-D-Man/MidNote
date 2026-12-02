@@ -9,6 +9,8 @@
   import { AWAY_OPTIONS, normalizeAway } from "$lib/utils/autoLockPolicy";
   import { breadcrumb } from "$lib/debug/log.svelte";
 
+  let { stacked = false }: { stacked?: boolean } = $props();
+
   function handleChange(e: Event) {
     const choice = normalizeAway((e.currentTarget as HTMLSelectElement).value);
     breadcrumb(`settings: ask for password again -> ${choice}`);
@@ -19,8 +21,9 @@
 <SettingsRow
   label="Ask for password again"
   desc="How long you can be away before locked notes ask for the password again."
+  {stacked}
 >
-  <select class="away" aria-label="Ask for password again" value={autoLockAway.value} onchange={handleChange}>
+  <select class="away" class:wide={stacked} aria-label="Ask for password again" value={autoLockAway.value} onchange={handleChange}>
     {#each AWAY_OPTIONS as option (option.value)}
       <option value={option.value}>{option.label}</option>
     {/each}
@@ -38,5 +41,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-hi);
     font-size: 13px;
+  }
+  .away.wide {
+    max-width: none;
+    width: 100%;
   }
 </style>

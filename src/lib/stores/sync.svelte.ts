@@ -21,7 +21,8 @@ import { breadcrumb } from "$lib/debug/log.svelte";
 import { cancelReminderSilently, syncReminderSilently } from "$lib/utils/reminders";
 import { countPending, emptyState, nextAutoTime, parseState, runSync, type SyncDeps, type SyncResult, type SyncState } from "$lib/online/syncEngine";
 import { RestSyncRemote } from "$lib/online/syncRemote";
-import { settingsNote, syncSettings } from "$lib/stores/settingsSync.svelte";
+import { onSettingsApplied, settingsNote, syncSettings } from "$lib/stores/settingsSync.svelte";
+import { stampSetting } from "$lib/utils/settingsStamps";
 import { syncMedia } from "$lib/stores/mediaSync.svelte";
 import { describeMedia } from "$lib/utils/mediaSync";
 import { describeResult, describeRestore } from "$lib/online/syncMessages";
@@ -68,6 +69,7 @@ export function setAutoSync(on: boolean): void {
   } catch {
     /* blocked or full: the choice holds until the app closes */
   }
+  stampSetting(AUTO_KEY); // settings sync (Round AP): the choice follows the account, so the newest change must be known
   breadcrumb(`sync: automatic sync ${on ? "on" : "off"}`);
   if (!on) {
     stopSyncTimers();
@@ -163,6 +165,15 @@ export function initSync(): void {
   hooked = true;
   state = loadState();
   syncPrefs.auto = loadAuto();
+  // "Sync automatically" is part of settings sync (Round AP): when the choice arrives from the cloud, follow it. It does not start a
+  // sync of its own (one is going on), and switching it off drops what was waiting, like the switch does.
+  onSettingsApplied((keys) => {
+    if (!keys.includes(AUTO_KEY)) return;
+    const was = syncPrefs.auto;
+    syncPrefs.auto = loadAuto();
+    breadcrumb(`sync: automatic sync ${syncPrefs.auto ? "on" : "off"} (from the cloud)`);
+    if (was && !syncPrefs.auto) stopSyncTimers();
+  });
   syncStatus.lastSyncAt = state.lastSyncAt;
   storage.onEntrySaved(onSaved);
   storage.onEntryPurged(onPurged);

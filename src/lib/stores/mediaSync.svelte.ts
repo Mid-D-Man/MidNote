@@ -9,6 +9,7 @@ import { customIcons, restoreCustomIcon } from "$lib/stores/customIcons.svelte";
 import { customThemes, restoreCustomTheme } from "$lib/stores/customThemes.svelte";
 import type { RestSyncRemote } from "$lib/online/syncRemote";
 import { clearDeleted, loadDeleted } from "$lib/utils/mediaDeleted";
+import { stampSetting } from "$lib/utils/settingsStamps";
 import { runMediaSync, type LocalPicture, type MediaOutcome, type MediaRemote } from "$lib/utils/mediaSync";
 
 const ON_KEY = "midnote:sync-media";
@@ -33,6 +34,12 @@ export function setMediaSync(on: boolean): void {
   } catch {
     /* storage blocked: the choice holds until the app closes */
   }
+  stampSetting(ON_KEY); // settings sync (Round AP): this is the newest change to it
+}
+
+/** Settings sync (Round AP): the choice may have arrived from the cloud: read it again from storage. */
+export function reloadMediaSyncPref(): void {
+  mediaSyncPrefs.on = loadOn();
 }
 
 export type MediaStep = MediaOutcome | { status: "off" };

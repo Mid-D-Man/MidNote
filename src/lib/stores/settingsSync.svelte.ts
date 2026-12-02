@@ -6,6 +6,8 @@
 // own switch, "Sync my settings" in Settings -> Account, ON by default. Writes state only from handlers and callbacks,
 // never from an $effect.
 import { breadcrumb } from "$lib/debug/log.svelte";
+import { reloadActionOrder } from "$lib/stores/actionOrder.svelte";
+import { reloadMediaSyncPref } from "$lib/stores/mediaSync.svelte";
 import { reloadTtsSettings } from "$lib/stores/readAloud.svelte";
 import { reloadSyncedSettings } from "$lib/stores/settings.svelte";
 import { sync as reloadTagLists } from "$lib/stores/tags.svelte";
@@ -16,6 +18,15 @@ import { loadTagMarks, saveTagMarks } from "$lib/utils/tagStamps";
 import type { TagSyncDeps } from "$lib/utils/tagSync";
 
 const ON_KEY = "midnote:sync-settings";
+
+// Stores that cannot be imported here without an import loop (the sync store itself) register what to do when a setting of
+// theirs arrives from the cloud.
+const appliedHooks: Array<(keys: string[]) => void> = [];
+
+/** Run `fn` with the keys of the settings that arrived from the cloud, after they were stored. */
+export function onSettingsApplied(fn: (keys: string[]) => void): void {
+  appliedHooks.push(fn);
+}
 
 function loadOn(): boolean {
   if (typeof localStorage === "undefined") return true;
@@ -105,6 +116,15 @@ export async function syncSettings(remote: SettingsRemote, opts: { pullOnly?: bo
         onApplied: (keys) => {
           reloadSyncedSettings();
           if (keys.includes("midnote:tts")) reloadTtsSettings();
+          if (keys.includes("midnote:action-order") || keys.includes("midnote:action-hidden")) reloadActionOrder();
+          if (keys.includes("midnote:sync-media")) reloadMediaSyncPref();
+          for (const hook of appliedHooks) {
+            try {
+              hook(keys);
+            } catch {
+              /* one store failing to reload must not stop the rest */
+            }
+          }
         },
         tags: tagDeps,
       },

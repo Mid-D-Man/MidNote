@@ -1,7 +1,13 @@
 // Round U — settings sync, part 2: the rules. Plain TypeScript, no stores, no network: tested in Node.
 //
-// WHAT SYNCS: the look-and-feel settings in SYNCED_SETTING_KEYS (settingsStamps.ts): the app and card themes, ruled lines,
-// list / grid view, text size, the default note font, and speech speed and pitch.
+// WHAT SYNCS: the settings in SYNCED_SETTING_KEYS (settingsStamps.ts): the app and card themes, ruled lines, list / grid view,
+// text size, the default note font, speech speed and pitch and (Round AP) the on/off choices "Sync automatically", "Auto save"
+// and "Sync my pictures" and the order / switched-off state of the Actions rows.
+// The ones that are only stored while they differ from the default (auto sync / auto save / pictures switches, the Actions
+// order and switched-off list) travel as an explicit value ("on" / "off", "default" / a list), so going BACK to the default is
+// a change that wins too (utils/settingsSync.ts toWire / fromWire).
+// STILL PER PHONE on purpose: the lock choices (phone unlock, how long before the password is asked again), which are about
+// this phone's security; the settings-sync switch itself.
 // WHAT DOES NOT: custom themes, icons and fonts themselves (they are files on one phone: a setting that points at one this
 // phone lacks falls back to the plain look, as it already does); the speech VOICE (voices differ from phone to phone, so
 // each phone keeps its own); everything per-device (debug panel, last open tab, sync state, the session).
@@ -15,6 +21,7 @@
 // (utils/tagSync.ts): that is how tags that no note, todo or board uses reach the other phones.
 //
 // Everything that comes back is untrusted: each value is checked against what that setting can hold before it is used.
+import { isDefaultOrder, normalizeHidden, normalizeOrder } from "$lib/utils/actionOrder";
 import { sanitizeFamilyValue } from "$lib/utils/fonts";
 import { sanitizeSpeechSettings } from "$lib/utils/speech";
 import { SYNCED_SETTING_KEYS, type Stamps } from "$lib/utils/settingsStamps";
@@ -61,8 +68,36 @@ function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
+/** Settings that are only stored while they differ from the default: "nothing stored" is a real value for them. */
+export const DEFAULT_WHEN_ABSENT: readonly string[] = ["midnote:note-font", "midnote:sync-auto", "midnote:auto-save", "midnote:sync-media", "midnote:action-order", "midnote:action-hidden"];
+
+function parseList(raw: string | null): unknown {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** The text to send for `key`, from its stored text. null = nothing stored (only the note font can be "unset"). */
 export function toWire(key: string, raw: string | null): string | null {
+  switch (key) {
+    case "midnote:sync-auto":
+      return raw === "on" ? "on" : "off";
+    case "midnote:auto-save":
+      return raw === "false" ? "off" : "on";
+    case "midnote:sync-media":
+      return raw === "off" ? "off" : "on";
+    case "midnote:action-order": {
+      const order = normalizeOrder(parseList(raw));
+      return isDefaultOrder(order) ? "default" : JSON.stringify(order);
+    }
+    case "midnote:action-hidden": {
+      const hidden = normalizeHidden(parseList(raw));
+      return JSON.stringify(hidden);
+    }
+  }
   if (raw === null) return null;
   if (key === "midnote:tts") {
     // the voice stays on this phone: only speed and pitch travel
@@ -83,6 +118,29 @@ export function fromWire(key: string, v: string | null, localRaw: string | null)
   }
   if (typeof v !== "string" || v.length > MAX_VALUE_CHARS) return { ok: false };
   switch (key) {
+    case "midnote:sync-auto":
+      // stored as "on" / "off"; nothing stored means off, so "off" never needs to be written onto a phone that has nothing
+      if (v === "on") return { ok: true, raw: "on" };
+      return v === "off" ? { ok: true, raw: localRaw === null ? null : "off" } : { ok: false };
+    case "midnote:auto-save":
+      if (v === "off") return { ok: true, raw: "false" };
+      return v === "on" ? { ok: true, raw: null } : { ok: false };
+    case "midnote:sync-media":
+      if (v === "off") return { ok: true, raw: "off" };
+      return v === "on" ? { ok: true, raw: null } : { ok: false };
+    case "midnote:action-order": {
+      if (v === "default") return { ok: true, raw: null };
+      const list = parseList(v);
+      if (!Array.isArray(list)) return { ok: false };
+      const order = normalizeOrder(list);
+      return { ok: true, raw: isDefaultOrder(order) ? null : JSON.stringify(order) };
+    }
+    case "midnote:action-hidden": {
+      const list = parseList(v);
+      if (!Array.isArray(list)) return { ok: false };
+      const hidden = normalizeHidden(list);
+      return { ok: true, raw: hidden.length === 0 ? null : JSON.stringify(hidden) };
+    }
     case "midnote:app-header-theme":
     case "midnote:app-body-theme":
       return isThemeRef(v) ? { ok: true, raw: v } : { ok: false };
@@ -124,7 +182,7 @@ export function outgoing(io: SettingsIo, stamps: Stamps): SettingsWire {
     const t = stamps[key];
     if (t === undefined || t <= 0) continue;
     const raw = io.get(key);
-    if (raw === null && key !== "midnote:note-font") continue; // only the note font can be "set back to the default"
+    if (raw === null && !DEFAULT_WHEN_ABSENT.includes(key)) continue; // only these can be "set back to the default"
     const v = toWire(key, raw);
     if (v !== null && v.length > MAX_VALUE_CHARS) continue;
     out[key] = { v, t };
@@ -266,6 +324,11 @@ export function describeApplied(keys: readonly string[]): string {
     "midnote:font-size": "text size",
     "midnote:note-font": "note font",
     "midnote:tts": "read-aloud speed",
+    "midnote:sync-auto": "automatic sync",
+    "midnote:auto-save": "auto save",
+    "midnote:sync-media": "picture sync",
+    "midnote:action-order": "Actions order",
+    "midnote:action-hidden": "Actions on / off",
   };
   const list = keys.map((k) => names[k]).filter((n): n is string => !!n);
   return list.length === 0 ? "" : list.join(", ");

@@ -1,14 +1,22 @@
 <script lang="ts">
-  // Round 42 — the Settings PANEL now holds only the basics. Everything else
-  // (fonts, read aloud, app password, debug panel, ...) lives on the Advanced
-  // settings page (/settings), reached from the last row. See
+  // Round 42 — the Settings PANEL holds the basics. Everything else (importing fonts, voices in other languages, pitch, debug
+  // panel, backup, sync, ...) lives on the Advanced settings page (/settings), reached from the last row. See
   // components/settings/settingsSections.ts for the whole map.
+  // Round AP — the panel also holds the everyday choices, each the SAME setting as its Advanced page: note font and text size,
+  // read aloud speed and voice (Android only), and the locked-notes rows (phone unlock where the phone has it, how long before the
+  // password is asked again, the app password).
   import { goto } from "$app/navigation";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import Switch from "$lib/components/ui/Switch/Switch.svelte";
   import SettingsRow from "$lib/components/settings/SettingsRow.svelte";
   import ThemeSwatch from "$lib/components/settings/ThemeSwatch.svelte";
   import AppThemeSheet from "$lib/components/settings/AppThemeSheet.svelte";
+  import NoteFontRow from "$lib/components/settings/NoteFontRow.svelte";
+  import TextSizeRow from "$lib/components/settings/TextSizeRow.svelte";
+  import ReadAloudQuickRows from "$lib/components/settings/ReadAloudQuickRows.svelte";
+  import PhoneUnlockRow from "$lib/components/settings/PhoneUnlockRow.svelte";
+  import AutoLockRow from "$lib/components/settings/AutoLockRow.svelte";
+  import AppPasswordRow from "$lib/components/settings/AppPasswordRow.svelte";
   import { autoSaveEnabled, noteLinesEnabled, setAutoSaveEnabled, setNoteLinesEnabled } from "$lib/stores/settings.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
 
@@ -61,6 +69,14 @@
         }}
       />
     </SettingsRow>
+    <h3 class="group">Text</h3>
+    <NoteFontRow />
+    <TextSizeRow />
+    <ReadAloudQuickRows />
+    <h3 class="group">Locked notes</h3>
+    <PhoneUnlockRow />
+    <AutoLockRow stacked />
+    <AppPasswordRow />
     <SettingsRow
       label="Advanced settings"
       desc="Fonts, read aloud, app password and more."
@@ -78,5 +94,14 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+  .group {
+    margin: var(--space-2) 0 0;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-lo);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
 </style>

@@ -9,6 +9,7 @@
     desc = "",
     value = "",
     chevron = false,
+    stacked = false,
     onclick,
     "aria-label": ariaLabel,
     children,
@@ -18,6 +19,8 @@
     value?: string;
     /** Show a ">" — this row opens another page. */
     chevron?: boolean;
+    /** The trailing control goes UNDER the text, full width (for a dropdown in a narrow panel). */
+    stacked?: boolean;
     onclick?: () => void;
     "aria-label"?: string;
     /** Trailing control (Switch, swatch, text button). */
@@ -42,7 +45,7 @@
 {#if onclick}
   <button type="button" class="row clickable" aria-label={ariaLabel} {onclick}>{@render inner()}</button>
 {:else}
-  <div class="row">{@render inner()}</div>
+  <div class="row" class:stacked>{@render inner()}</div>
 {/if}
 
 <style>
@@ -59,6 +62,12 @@
     border-radius: var(--radius-md);
     text-align: left;
     color: var(--text-hi);
+  }
+  .row.stacked {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: var(--space-2);
   }
   .clickable {
     cursor: pointer;

@@ -17,6 +17,12 @@ export const SYNCED_SETTING_KEYS: readonly string[] = [
   "midnote:font-size",
   "midnote:note-font",
   "midnote:tts",
+  // Round AP: the on/off choices and the Actions layout follow the person's account too.
+  "midnote:sync-auto",
+  "midnote:auto-save",
+  "midnote:sync-media",
+  "midnote:action-order",
+  "midnote:action-hidden",
 ];
 
 export const SETTINGS_STATE_KEY = "midnote:settings-sync";
