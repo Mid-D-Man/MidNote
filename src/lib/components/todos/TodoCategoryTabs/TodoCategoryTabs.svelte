@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fadeEdges } from "$lib/utils/fadeEdges";
   import Button from "$lib/components/ui/Button/Button.svelte";
   import Input from "$lib/components/ui/Input/Input.svelte";
 
@@ -144,7 +145,7 @@
     <!-- The same shape as the landing page's tag list: chips in a window of fixed height (about two rows) that scrolls
          inside itself, so a long list of categories never pushes the steps down the screen. A long name is cut with an
          ellipsis (the full name is the heading below the strip, and the chip's title). The remove "x" sits inside the chip. -->
-    <div class="tab-row">
+    <div class="tab-row" use:fadeEdges>
       {#each categories as category (category)}
         <div
           class="tab-pill-wrap"
@@ -225,6 +226,17 @@
     position: relative;
     z-index: 0;
     isolation: isolate;
+    /* Round AQ: the same soft fade as the landing page's tag list where there is more to scroll to (see utils/fadeEdges.ts). */
+    --fade-top: 0px;
+    --fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+  }
+  .tab-row:global([data-fade-top="true"]) {
+    --fade-top: 22px;
+  }
+  .tab-row:global([data-fade-bottom="true"]) {
+    --fade-bottom: 28px;
   }
   .tab-pill-wrap {
     display: flex;

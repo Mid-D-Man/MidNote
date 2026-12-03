@@ -1687,6 +1687,49 @@ function syncScenarios() {
         { expectStored: '"midnote:sync-media":' },
       ],
     },
+    // Round AQ: a low-opacity scrim over a background picture, and the fade at the edges of the scrolling tag list.
+    {
+      name: "background picture — the landing page puts a dark scrim over a dark picture",
+      path: "/",
+      seed: SEED_ENTRIES,
+      storage: { "midnote:app-body-theme": JSON.stringify({ kind: "custom", name: null, customThemeId: "builtin-background-aurora" }) },
+      steps: [
+        { wait: 500 },
+        { expectSelector: 'main.page.body-has-image[style*="linear-gradient(rgba(4,6,16,0.35), rgba(4,6,16,0.35))"]' },
+        { expectSelector: 'main.page.body-has-image[style*="/assets/backgrounds/aurora.svg"]' },
+        { expectSelector: 'main.page[style*="background-attachment: fixed"]' },
+      ],
+    },
+    {
+      name: "background picture — a light picture gets a light scrim, so dark text keeps its contrast",
+      path: "/",
+      seed: SEED_ENTRIES,
+      storage: { "midnote:app-body-theme": JSON.stringify({ kind: "custom", name: null, customThemeId: "builtin-background-dots" }) },
+      steps: [
+        { wait: 500 },
+        { expectSelector: 'main.page.body-has-image[style*="linear-gradient(rgba(255,255,255,0.35), rgba(255,255,255,0.35))"]' },
+        { expectSelector: 'main.page.body-has-image[style*="/assets/backgrounds/dots.svg"]' },
+        { expectSelector: 'main.page[style*="--theme-text-hi: rgba(0,0,0,0.95)"]' },
+      ],
+    },
+    {
+      name: "background picture — no picture, no scrim (a plain or colour body is unchanged)",
+      path: "/",
+      seed: SEED_ENTRIES,
+      steps: [{ wait: 400 }, { expectNoSelector: 'main.page[style*="linear-gradient"]' }, { expectNoSelector: "main.page.body-has-image" }],
+    },
+    {
+      name: "tag list — the scrolling tag list keeps its fade flags up to date and is still the same list",
+      path: "/",
+      seed: SEED_ENTRIES,
+      steps: [
+        { wait: 500 },
+        { expectSelector: '.tag-chips[data-fade-top="false"][data-fade-bottom="false"]' },
+        { expectSelectorCount: { selector: ".tag-chips .chip", count: 2 } },
+        { expectText: "Add Tag" },
+        { expectSelector: ".tags-section .tag-chips" },
+      ],
+    },
     {
       name: "settings sync — a server error in the settings step does not make the notes sync look failed",
       path: "/",

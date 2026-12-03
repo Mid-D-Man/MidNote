@@ -120,6 +120,17 @@ export function getImageTextColorVars(textColor: string): string {
   );
 }
 
+// Round AQ — a low-opacity layer laid over a page BACKGROUND image so what sits on it (search, tags, cards) stays readable. It is the
+// same dark navy the app header already puts over its image (rgba(4,6,16,.35)), and the opposite, white, for art that wants dark
+// text (textColor "#000000"), so it never fights the text colour getImageTextColorVars picks. Returned as a one-colour
+// linear-gradient() so it can be the first of two background-image layers: `${imageScrim(c)}, url(...)`.
+export const BODY_SCRIM_ALPHA = 0.35;
+export function imageScrim(textColor: string, alpha: number = BODY_SCRIM_ALPHA): string {
+  const rgb = textColor === "#000000" ? "255,255,255" : "4,6,16";
+  const color = `rgba(${rgb},${alpha})`;
+  return `linear-gradient(${color}, ${color})`;
+}
+
 // Plain #rrggbb -> rgba(...) with a given alpha. Used for the wash
 // behind a themed card's text rather than painting the full preset
 // color flat across the card — a full-strength preset color behind

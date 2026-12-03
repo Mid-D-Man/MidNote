@@ -31,7 +31,8 @@
   import { copyEntryContent, copyEntriesContent } from "$lib/utils/copyText";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
-  import { resolveTheme, hexToRgba, resolveIcon, getImageTextColorVars } from "$lib/utils/themePalette";
+  import { resolveTheme, hexToRgba, resolveIcon, getImageTextColorVars, imageScrim } from "$lib/utils/themePalette";
+  import { fadeEdges } from "$lib/utils/fadeEdges";
   import { customThemes } from "$lib/stores/customThemes.svelte";
   import { customIcons } from "$lib/stores/customIcons.svelte";
   import { appBodyTheme, loadLastActiveView, setLastActiveView, listViewMode, setListViewMode, type ActiveView } from "$lib/stores/settings.svelte";
@@ -167,7 +168,8 @@
           // every descendant the right --theme-text-*/--theme-tag-*
           // variables to use, picked per-image via colorthief rather
           // than assumed.
-          `background-image: url(${appBodyResolved.dataUrl}); background-size: cover; background-attachment: fixed; ${getImageTextColorVars(appBodyResolved.textColor)}`
+          // Round AQ: a low-opacity scrim over the image (imageScrim), like the app header has, instead of the bare picture.
+          `background-image: ${imageScrim(appBodyResolved.textColor)}, url(${appBodyResolved.dataUrl}); background-size: cover; background-attachment: fixed; ${getImageTextColorVars(appBodyResolved.textColor)}`
         : "",
   );
   // .view-tabs has its own deliberate --surface background in its base
@@ -627,7 +629,7 @@
             <h3>Tags</h3>
             <Button variant="outline" size="sm" onclick={handleAddTag}>Add Tag</Button>
           </div>
-          <div class="tag-chips">
+          <div class="tag-chips" use:fadeEdges>
             {#each tagList as tag (tag)}
               <div class="chip" class:selected={selectedTags.includes(tag)}>
                 <button onclick={() => toggleTag(tag)} aria-label={`Filter by ${tag}`} aria-pressed={selectedTags.includes(tag)}>{tag}</button>
@@ -1089,8 +1091,22 @@
     padding: var(--space-2) var(--space-3);
   }
   .tags-section {
+    position: relative;
     padding-bottom: var(--space-4);
-    border-bottom: 1px solid var(--hairline);
+  }
+  /* The line under the tags runs from screen edge to screen edge, like the lines of the header and the tab row. It was a border of
+     this section, so it stopped at the page's side padding and looked cut short over a background image. A line one pixel tall,
+     as wide as the screen, centred on the section (the page clips anything past the screen). */
+  .tags-section::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 100vw;
+    height: 1px;
+    transform: translateX(-50%);
+    background: var(--hairline);
+    pointer-events: none;
   }
   .tags-header {
     display: flex;
@@ -1131,6 +1147,18 @@
     position: relative;
     z-index: 0;
     isolation: isolate;
+    /* Round AQ: where the list can still scroll, its edge fades out (fadeEdges sets data-fade-top / data-fade-bottom) instead of
+       the chips being cut off hard. With both at 0px the mask changes nothing. */
+    --fade-top: 0px;
+    --fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+  }
+  .tag-chips:global([data-fade-top="true"]) {
+    --fade-top: 22px;
+  }
+  .tag-chips:global([data-fade-bottom="true"]) {
+    --fade-bottom: 28px;
   }
   .chip {
     display: flex;
