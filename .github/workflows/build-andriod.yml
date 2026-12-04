@@ -6,8 +6,18 @@ name: Build Android APK (debug)
 # the ANDROID_* secrets from the "Make signing key" workflow it gets a stable
 # one and installs over the previous build). Android will happily install it
 # once you flip "install unknown apps" on for whatever app you use to open the file.
+#
+# Developer tools (Round G1): the tick-box "dev_tools" below decides whether this APK carries the on-device debug panel (and
+# Settings -> Developer, and the log capture behind them). UNTICKED (the default) = a regular build: none of that code is in the app,
+# and a check after the build fails the run if any of it slipped in. TICKED = the build you test with. The code is never deleted
+# from the repo; the build just leaves it out (src/lib/build-info.ts, DEV_TOOLS).
 on:
   workflow_dispatch:
+    inputs:
+      dev_tools:
+        description: "Include the developer tools (debug panel). Tick for a build you test with; leave unticked for a regular build"
+        type: boolean
+        default: false
 
 jobs:
   build-android:
@@ -455,6 +465,8 @@ jobs:
           NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           VITE_BUILD_SHA: ${{ github.sha }}
           VITE_BUILD_TIME: ${{ steps.buildtime.outputs.value }}
+          # Round G1: "on" only when the dev_tools tick-box is ticked; anything else leaves the debug panel out of the app.
+          VITE_DEV_TOOLS: ${{ inputs.dev_tools && 'on' || 'off' }}
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
           # Optional: set the secret EMAIL_FLOWS to "on" once the Supabase project can really send
@@ -466,6 +478,19 @@ jobs:
           # "AI isn't set up in this build" and nothing else changes.
           VITE_AI_PROXY_URL: ${{ secrets.AI_PROXY_URL }}
         run: npx tauri android build --debug --target armv7
+
+      # Round G1: proof of what the dev_tools tick-box did. The app's web files are in build/ (tauri's frontendDist) after the step
+      # above. Unticked: this FAILS the run if any debug panel string is in them. Ticked: it fails if they are missing, so the check
+      # can't pass by finding nothing anywhere.
+      - name: Check developer tools in the build
+        run: |
+          if [ "${{ inputs.dev_tools }}" = "true" ]; then
+            echo "This is a DEVELOPER build: the debug panel is meant to be in it."
+            node scripts/check-dev-tools-leak.mjs on
+          else
+            echo "This is a REGULAR build: the debug panel must not be in it."
+            node scripts/check-dev-tools-leak.mjs off
+          fi
 
       # Round B2: the deep-link plugin writes the midnote:// intent-filter into the generated
       # manifest while the Rust side compiles. If it didn't, Google sign-in could not return to
@@ -634,9 +659,10 @@ jobs:
           mkdir -p signed-output
           mv MidNote-signed.apk signed-output/
 
+      # The developer build gets its own artifact name so it can't be mistaken for a regular one on the Actions page.
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MidNote-debug-apk
+          name: ${{ inputs.dev_tools && 'MidNote-dev-tools-apk' || 'MidNote-debug-apk' }}
           path: signed-output/MidNote-signed.apk
           if-no-files-found: error
