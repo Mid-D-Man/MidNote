@@ -77,6 +77,8 @@ export class AuthError extends Error {
 export interface HttpResponse {
   status: number;
   text(): Promise<string>;
+  /** Present on a real fetch answer; the sync's "how many rows are there" reads Content-Range from it. Fakes may leave it out. */
+  headers?: { get(name: string): string | null };
 }
 
 export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<HttpResponse>;

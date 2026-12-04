@@ -15,6 +15,7 @@
 // useful if this gets flipped back on — only the panel's own UI is
 // gated by it. Surfaced from the burger menu's Settings sheet.
 import { stampSetting } from "$lib/utils/settingsStamps";
+import { DEV_TOOLS } from "$lib/build-info";
 
 const FONT_SIZE_KEY = "midnote:font-size";
 const DEFAULT_SIZE = 15;
@@ -40,6 +41,7 @@ export const FONT_SIZES = SIZES;
 const DEBUG_PANEL_KEY = "midnote:debug-panel-visible";
 
 function loadDebugPanelVisible(): boolean {
+  if (!DEV_TOOLS) return false; // Round G1: a build without developer tools never shows the panel
   if (typeof localStorage === "undefined") return true;
   const raw = localStorage.getItem(DEBUG_PANEL_KEY);
   // No stored value yet -> default ON, matching the panel's current
@@ -51,6 +53,7 @@ function loadDebugPanelVisible(): boolean {
 export const debugPanelVisible = $state({ value: loadDebugPanelVisible() });
 
 export function setDebugPanelVisible(visible: boolean) {
+  if (!DEV_TOOLS) return;
   debugPanelVisible.value = visible;
   if (typeof localStorage !== "undefined") localStorage.setItem(DEBUG_PANEL_KEY, String(visible));
 }

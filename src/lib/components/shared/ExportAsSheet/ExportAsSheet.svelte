@@ -15,6 +15,7 @@
   import { downloadFiles } from "$lib/utils/selectionActions";
   import { buildEntryDocument, DOC_FORMATS, type DocFormat } from "$lib/utils/export";
   import { pushToast } from "$lib/stores/toast.svelte";
+  import { exportAllowed } from "$lib/stores/plan.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { Entry } from "$lib/types/entry";
 
@@ -24,6 +25,12 @@
 
   async function run(format: DocFormat) {
     if (busy) return;
+    // Round G1: the free plan exports plain text; the other formats are premium. Said, not hidden: the rows stay and say so.
+    if (!exportAllowed(format)) {
+      const label = DOC_FORMATS.find((f) => f.id === format)?.label ?? "That format";
+      pushToast({ title: `${label} is a premium format`, description: "Plain text export is free." });
+      return;
+    }
     busy = format;
     breadcrumb(`export as: ${format} for ${entry.type} ${entry.id}`);
     try {
@@ -65,6 +72,9 @@
           <span class="label">{f.label}</span>
           <span class="detail">{f.detail}</span>
         </span>
+        {#if !exportAllowed(f.id)}
+          <span class="premium">Premium</span>
+        {/if}
         {#if busy === f.id}
           <span class="spin" aria-hidden="true"></span>
         {/if}
@@ -75,6 +85,16 @@
 </Sheet>
 
 <style>
+  .premium {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    color: var(--text-lo);
+    font-size: 11px;
+    font-weight: 600;
+  }
   .formats {
     display: flex;
     flex-direction: column;

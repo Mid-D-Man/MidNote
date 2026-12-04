@@ -9,6 +9,8 @@
 // prematurely clear the first one's spinner by finishing early.
 let count = $state(0);
 let label = $state("");
+// Round G1: an optional progress bar under the words. total null = "how many is not known": the bar just keeps moving.
+let progress = $state<{ done: number; total: number | null } | null>(null);
 
 export const globalBusy = {
   get active() {
@@ -17,15 +19,25 @@ export const globalBusy = {
   get label() {
     return label;
   },
+  get progress() {
+    return progress;
+  },
 };
 
 export function beginGlobalBusy(text: string) {
+  if (count === 0) progress = null;
   label = text;
   count += 1;
 }
 
 export function endGlobalBusy() {
   count = Math.max(0, count - 1);
+  if (count === 0) progress = null;
+}
+
+/** Show (or change) the progress bar while the spinner is showing; null takes it away. Does nothing when nothing is busy. */
+export function setGlobalBusyProgress(p: { done: number; total: number | null } | null) {
+  if (count > 0) progress = p;
 }
 
 /** Change the words under the spinner while it is showing (e.g. "Restoring… 3 / 40"). Does nothing when nothing is busy. */

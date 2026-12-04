@@ -2,9 +2,10 @@
 // utils/settingsStamps.ts; this file wires them to this phone's storage and live stores.
 //
 // A settings sync is one more step of a notes sync (stores/sync.svelte.ts calls syncSettings() right after the notes
-// step), so it follows the same switch: with "Sync automatically" off it runs when the person taps Sync now. It has its
-// own switch, "Sync my settings" in Settings -> Account, ON by default. Writes state only from handlers and callbacks,
-// never from an $effect.
+// step). Round G1: it ALSO runs on its own a few seconds after a synced setting or a tag changes on this phone (the sync
+// store listens, see utils/settingsChanged.ts), whatever "Sync automatically" says: that switch is about NOTES, and a change to
+// "Sync automatically" itself, text size, a theme... must not wait for a tap on Sync now. It has its own switch, "Sync my
+// settings" in Settings -> Account, ON by default. Writes state only from handlers and callbacks, never from an $effect.
 import { breadcrumb } from "$lib/debug/log.svelte";
 import { reloadActionOrder } from "$lib/stores/actionOrder.svelte";
 import { reloadMediaSyncPref } from "$lib/stores/mediaSync.svelte";
@@ -101,8 +102,18 @@ export function settingsNote(step: SettingsStep): string {
   return "";
 }
 
+// One settings exchange at a time: the step inside a notes sync and the push that follows a change can overlap, and each one
+// reads the stamps, sends, then writes the stamps back, so two at once could write back a list that lacks the other's change.
+let settingsChain: Promise<unknown> = Promise.resolve();
+
 /** Run the settings step. Never throws; a problem here must not make a notes sync look failed. */
-export async function syncSettings(remote: SettingsRemote, opts: { pullOnly?: boolean } = {}): Promise<SettingsStep> {
+export function syncSettings(remote: SettingsRemote, opts: { pullOnly?: boolean } = {}): Promise<SettingsStep> {
+  const run = settingsChain.then(() => runOneSettingsStep(remote, opts));
+  settingsChain = run.catch(() => undefined);
+  return run;
+}
+
+async function runOneSettingsStep(remote: SettingsRemote, opts: { pullOnly?: boolean }): Promise<SettingsStep> {
   if (!settingsSyncPrefs.on) return { status: "off" };
   let step: SettingsOutcome;
   try {

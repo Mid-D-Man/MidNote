@@ -7,6 +7,7 @@
   import DebugPanel from "$lib/components/debug/DebugPanel.svelte";
   import { installGlobalCapture } from "$lib/debug/log.svelte";
   import { debugPanelVisible } from "$lib/stores/settings.svelte";
+  import { DEV_TOOLS } from "$lib/build-info";
   import { initFromBackend, entries, setReminderAtQuietly } from "$lib/stores/entries.svelte";
   import { sync as syncTags } from "$lib/stores/tags.svelte";
   import { onMount } from "svelte";
@@ -17,6 +18,7 @@
   import { initCustomIcons } from "$lib/stores/customIcons.svelte";
   import { initAccount } from "$lib/stores/account.svelte";
   import { initSync, startSync, syncStatus, restoreFromCloud } from "$lib/stores/sync.svelte";
+  import { initPlan } from "$lib/stores/plan.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
   import ReadAloudBar from "$lib/components/shared/ReadAloudBar/ReadAloudBar.svelte";
   import OpenFileSheet from "$lib/components/shared/OpenFileSheet/OpenFileSheet.svelte";
@@ -87,6 +89,8 @@
     // Round C: sync listens for changes from the very start (so even the boot-time clean-up of
     // old Trash is seen); its first run waits until storage is ready, below.
     initSync();
+    // Round G1: which plan the signed-in account is on (the free plan's limits). Local first, then asked of the server; never throws.
+    initPlan();
 
     // Round 33: register imported fonts with the browser. Independent of
     // entry loading (a note just paints in its fallback face for the moment
@@ -151,6 +155,6 @@
 <Toast />
 <LockPrompt />
 <LoadingOverlay />
-{#if debugPanelVisible.value}
+{#if DEV_TOOLS && debugPanelVisible.value}
   <DebugPanel />
 {/if}

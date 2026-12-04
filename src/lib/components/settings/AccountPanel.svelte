@@ -10,6 +10,7 @@
   // Signing out only ends the session on this phone. Notes, todos and boards stay here.
   import SettingsRow from "./SettingsRow.svelte";
   import SyncPanel from "./SyncPanel.svelte";
+  import { currentPlanLabel } from "$lib/stores/plan.svelte";
   import Button from "$lib/components/ui/Button/Button.svelte";
   import AuthDialog, { type AuthMode } from "$lib/components/layout/AuthDialog/AuthDialog.svelte";
   import { account, openPortal, setPassword, signOutNow } from "$lib/stores/account.svelte";
@@ -86,6 +87,7 @@
     <p class="fine">MidNote works fully without an account.</p>
   {:else if account.signedIn}
     <SettingsRow label="Signed in" desc={account.email ?? ""} />
+    <SettingsRow label="Plan" value={currentPlanLabel()} />
     <SettingsRow
       label="Set or change password"
       desc="So you can also sign in with your email."

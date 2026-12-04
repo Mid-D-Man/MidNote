@@ -63,6 +63,22 @@ export class RestSyncRemote implements SyncRemote {
     this.request = request;
   }
 
+  /**
+   * How many live rows the account holds (Restore from cloud's progress bar): GET one row with `Prefer: count=exact` and read the
+   * total from the answer's Content-Range ("0-0/123"; "*\/0" when empty). supabase-js's own `count` option reads the same header
+   * from a browser, so it is exposed to the page. null when the server doesn't say: the bar then just has no end.
+   */
+  async countLive(): Promise<number | null> {
+    try {
+      const res = await this.request("rest/v1/midnote_entries?select=id&purged=eq.false&limit=1", { method: "GET", headers: { Prefer: "count=exact" } });
+      if (res.status < 200 || res.status >= 300) return null;
+      const m = /\/(\d+)\s*$/.exec(res.headers?.get("content-range") ?? "");
+      return m ? Number(m[1]) : null;
+    } catch {
+      return null;
+    }
+  }
+
   private async call(path: string, init: { method?: string; body?: string }): Promise<string> {
     let res: HttpResponse;
     let text: string;

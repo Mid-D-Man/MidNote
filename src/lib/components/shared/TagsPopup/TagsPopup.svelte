@@ -12,6 +12,7 @@
   //
   // A tap adds the tag and the popup STAYS open so several can be added in a row (swipe it down or tap outside to
   // close). Same props as before, so the callers (NoteCard, the landing page's todo and board rows) are unchanged.
+  import { allowNewTag } from "$lib/stores/plan.svelte";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import { MAX_TAG_LENGTH, cleanTagName, creatableName, visibleTags } from "$lib/utils/tagNames";
 
@@ -40,6 +41,7 @@
   const tooLong = $derived(typed && cleanTagName(query) === "" && query.trim().length > MAX_TAG_LENGTH);
 
   function add(tag: string) {
+    if (!allowNewTag(tag)) return; // free plan's tag limit: said by the gate, nothing is added
     onAddTag(tag);
     query = "";
   }

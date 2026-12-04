@@ -11,7 +11,7 @@
   import Button from "$lib/components/ui/Button/Button.svelte";
   import Switch from "$lib/components/ui/Switch/Switch.svelte";
   import SettingsRow from "$lib/components/settings/SettingsRow.svelte";
-  import { syncStatus, syncPrefs, syncNow, restoreFromCloud, adoptThisAccount, refreshWaiting, setAutoSync } from "$lib/stores/sync.svelte";
+  import { syncStatus, syncNow, restoreFromCloud, adoptThisAccount, refreshWaiting, setAutoSync, autoSyncOn } from "$lib/stores/sync.svelte";
   import { settingsSyncPrefs, setSettingsSync } from "$lib/stores/settingsSync.svelte";
   import { mediaSyncPrefs, setMediaSync } from "$lib/stores/mediaSync.svelte";
   import { formatWhen } from "$lib/online/syncMessages";
@@ -25,9 +25,15 @@
   const waitingLine = $derived(
     syncStatus.waiting === 0
       ? "Nothing waiting to be sent"
-      : `${syncStatus.waiting} ${syncStatus.waiting === 1 ? "change" : "changes"} waiting to be sent${syncPrefs.auto ? "" : ". Tap Sync now to send them."}`,
+      : `${syncStatus.waiting} ${syncStatus.waiting === 1 ? "change" : "changes"} waiting to be sent${autoSyncOn() ? "" : ". Tap Sync now to send them."}`,
   );
   const problem = $derived(syncStatus.outcome === "failed" || syncStatus.outcome === "partial" ? syncStatus.message : null);
+
+  // Round G1: switching automatic sync on needs a plan that has it. When it is refused the person is told, and the switch is drawn off again.
+  let autoSwitchKey = $state(0);
+  function onAutoChange(v: boolean) {
+    if (!setAutoSync(v)) autoSwitchKey += 1;
+  }
 </script>
 
 <div class="sync">
@@ -46,8 +52,11 @@
   {#if problem}
     <p class="notice" class:error={syncStatus.outcome === "failed"} role="status">{problem}</p>
   {/if}
-  <SettingsRow label="Sync automatically" desc={syncPrefs.auto ? "On: syncs by itself." : "Off: sync when you tap the cloud button or Sync now."}>
-    <Switch checked={syncPrefs.auto} aria-label="Sync automatically" onCheckedChange={(v) => setAutoSync(v)} />
+  <SettingsRow label="Sync automatically" desc={autoSyncOn() ? "On: syncs by itself." : "Off: sync when you tap the cloud button or Sync now."}>
+    <!-- keyed so a refused switch-on (free plan) is drawn off again: the switch keeps its own flip until it is made anew -->
+    {#key autoSwitchKey}
+      <Switch checked={autoSyncOn()} aria-label="Sync automatically" onCheckedChange={onAutoChange} />
+    {/key}
   </SettingsRow>
   <SettingsRow label="Sync my settings" desc={settingsSyncPrefs.on ? "On: your settings follow you to your other phones." : "Off: this phone's settings stay on this phone."}>
     <Switch checked={settingsSyncPrefs.on} aria-label="Sync my settings" onCheckedChange={(v) => setSettingsSync(v)} />

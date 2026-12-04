@@ -1,5 +1,6 @@
 // Folders (round 47) — the live view over every entry, where the Folders tab is browsing,
 // and the few operations the UI needs. The rules themselves are in utils/folders.ts.
+import { checkNewFolder } from "$lib/stores/plan.svelte";
 import { entries, removeEntry, refresh, saveEntry } from "$lib/stores/entries.svelte";
 import * as storage from "$lib/storage";
 import { buildFolderView, canMove, planFolderDelete, MAX_FOLDER_DEPTH, refusalText, type FolderView, type MoveCheck } from "$lib/utils/folders";
@@ -39,6 +40,9 @@ export function createFolderIn(parentId: string | null, rawName: string): Create
     if (!view.folders.has(parentId)) return { ok: false, message: refusalText("not-a-folder") };
     if (view.depth.get(parentId)! + 1 > MAX_FOLDER_DEPTH) return { ok: false, message: refusalText("too-deep") };
   }
+  // Round G1: the free plan's folder limit. Only a NEW folder is stopped; existing ones are never touched.
+  const allowed = checkNewFolder();
+  if (!allowed.ok) return { ok: false, message: allowed.message };
   const folder = storage.createFolder(parentId, name);
   saveEntry(folder);
   return { ok: true, folder };

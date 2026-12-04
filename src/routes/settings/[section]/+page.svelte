@@ -30,6 +30,7 @@
   import TagsPanel from "$lib/components/settings/TagsPanel.svelte";
   import ActionOrderPanel from "$lib/components/settings/ActionOrderPanel.svelte";
   import { findSection } from "$lib/components/settings/settingsSections";
+  import { DEV_TOOLS } from "$lib/build-info";
   import TrashSheet from "$lib/components/layout/TrashSheet/TrashSheet.svelte";
   import { getTrashed } from "$lib/stores/entries.svelte";
   import Switch from "$lib/components/ui/Switch/Switch.svelte";
@@ -116,7 +117,7 @@
       <AppPasswordRow />
       <AutoLockRow />
       <PhoneUnlockRow />
-    {:else if section.slug === "developer"}
+    {:else if DEV_TOOLS && section.slug === "developer"}
       <SettingsRow label="Debug panel" desc="Show the debug panel.">
         <Switch
           checked={debugPanelVisible.value}

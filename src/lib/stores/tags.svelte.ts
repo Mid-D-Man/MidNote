@@ -5,6 +5,7 @@
 import * as storage from "$lib/storage";
 import type { TagScope } from "$lib/storage";
 import { isSystemTag, withSystemTags } from "$lib/utils/systemTags";
+import { allowNewTag } from "$lib/stores/plan.svelte";
 import { untrack } from "svelte";
 
 export const noteTags = $state<string[]>([]);
@@ -27,6 +28,8 @@ export function sync() {
 }
 
 export function registerTag(kind: TagScope, tag: string) {
+  // Round G1: the free plan's tag limit stops a NEW tag name only (the gate tells the person); reusing a name is always fine
+  if (!allowNewTag(tag)) return;
   storage.addKnownTag(kind, tag);
   sync();
 }
@@ -50,11 +53,13 @@ export function isSharedTag(tag: string): boolean {
 }
 
 /** Add `tag` to all three lists. Returns "added" (new), "completed" (it was in some lists: now in all), "exists" (already
- *  shared) or "built-in" (that name is a built-in tag, which is already in the lists it belongs in: nothing is added). */
-export function registerSharedTag(tag: string): "added" | "completed" | "exists" | "built-in" {
+ *  shared), "built-in" (that name is a built-in tag, which is already in the lists it belongs in: nothing is added) or "limit"
+ *  (a new name, and the free plan's tag limit is reached: nothing is added). */
+export function registerSharedTag(tag: string): "added" | "completed" | "exists" | "built-in" | "limit" {
   if (isSystemTag(tag)) return "built-in";
   const before = SCOPES.filter((s) => storage.loadKnownTags()[s].includes(tag)).length;
   if (before === SCOPES.length) return "exists";
+  if (!allowNewTag(tag)) return "limit"; // the gate has told the person (free plan's tag limit)
   for (const s of SCOPES) storage.addKnownTag(s, tag);
   sync();
   return before === 0 ? "added" : "completed";

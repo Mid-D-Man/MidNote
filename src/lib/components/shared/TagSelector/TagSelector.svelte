@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { allowNewTag } from "$lib/stores/plan.svelte";
   import { scrollStrip } from "$lib/utils/scrollStrip";
 
   let {
@@ -42,6 +43,7 @@
   );
 
   function pick(tag: string) {
+    if (!allowNewTag(tag)) return; // free plan's tag limit: said by the gate, nothing is added
     onAddTag(tag);
     isOpen = false;
     searchInput = "";

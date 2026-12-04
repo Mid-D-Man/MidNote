@@ -8,6 +8,8 @@
 // This file is tiny and imports nothing from the app, so storage.ts can call markTag() from the one place the list changes
 // without any risk of an import loop. Marks are kept whether or not settings sync is on, so switching it on later still has times to go by.
 
+import { notifySettingChanged } from "./settingsChanged";
+
 export const TAG_SCOPES = ["notes", "todos", "boards"] as const;
 export type TagScopeName = (typeof TAG_SCOPES)[number];
 
@@ -107,4 +109,5 @@ export function markTag(
   // always newer than what was there, even if the clock went backwards
   marks[scope][tag] = [Math.max(now, (prev ? prev[0] : 0) + 1), present ? 1 : 0];
   saveTagMarks(marks, storage);
+  notifySettingChanged("midnote:known-tags"); // the tag list travels with the settings (utils/settingsChanged.ts)
 }

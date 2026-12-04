@@ -97,30 +97,46 @@
       goto(e.type === "todo" ? `/todo/${id}` : e.type === "board" ? `/board/${id}` : `/note/${id}`);
     }
   }
-  // A touch is handled by the pointer handlers; the click the browser sends right after it must
-  // not act a second time. A click with no pointer press before it (keyboard Enter, assistive
-  // tech) still works, same arrangement as the cards on the other tabs.
-  const suppressClick = new Set<string>();
+  // A touch is handled by the pointer handlers (on release); the click the browser sends right after it must not act a
+  // second time. A click with no pointer press before it (keyboard Enter, assistive tech) still works, same arrangement
+  // as the cards on the other tabs.
+  //
+  // Round G1 — the double open. Tapping a folder re-draws the list at once with that folder's rows, and the phone sends its
+  // click AFTER that, to whatever row is now under the finger: usually the first row of the folder just opened, which is a
+  // subfolder (folders are listed first), so it was opened too. Remembering "this row's click is spoken for" could never catch
+  // that, because the click arrives on a DIFFERENT row. So every release starts a short window in which no row acts on a click,
+  // whichever row it lands on. Touch and mouse act on the release, so nothing a person does is lost; only keyboard and
+  // assistive-tech clicks use the click path, and those arrive long after a release.
+  const CLICK_GUARD_MS = 600;
+  let clickGuardUntil = 0;
   function activate(id: string) {
     if (selectMode) toggleSelect(id);
     else open(id);
   }
   function handleClick(id: string) {
-    if (suppressClick.delete(id)) return;
+    if (Date.now() < clickGuardUntil) return;
     activate(id);
   }
   function handlersFor(id: string) {
-    return createLongPressHandlers({
+    const press = createLongPressHandlers({
       onLongPress: () => {
-        suppressClick.add(id);
         if (selectMode) toggleSelect(id);
         else enterSelect(id);
       },
-      onTap: () => {
-        suppressClick.add(id);
-        activate(id);
-      },
+      onTap: () => activate(id),
     });
+    return {
+      ...press,
+      onpointerup: (e: PointerEvent) => {
+        // before the tap runs, so the window is open however the page changes in response
+        clickGuardUntil = Date.now() + CLICK_GUARD_MS;
+        press.onpointerup(e);
+      },
+      onpointercancel: (e: PointerEvent) => {
+        clickGuardUntil = Date.now() + CLICK_GUARD_MS;
+        press.onpointercancel(e);
+      },
+    };
   }
 
   // ---- creating

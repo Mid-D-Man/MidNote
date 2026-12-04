@@ -7,6 +7,8 @@
 // This file is tiny and imports nothing from the app, so the stores can call stampSetting() from their setters without
 // any risk of an import loop. It works whether settings sync is on or off, so switching it on later still has times to go by.
 
+import { notifySettingChanged } from "./settingsChanged";
+
 /** The settings that travel. The legacy `midnote:app-theme` (read once for migration, never written) and everything
  *  per-device (debug panel, last open tab, sync state, session, ...) are NOT here. */
 export const SYNCED_SETTING_KEYS: readonly string[] = [
@@ -82,11 +84,12 @@ export function saveStamps(stamps: Stamps, storage: StampStorage | null = realSt
   }
 }
 
-/** Record that `key` was just changed here. Keys that do not travel are ignored. */
+/** Record that `key` was just changed here. Keys that do not travel are ignored. Tells the sync store (utils/settingsChanged.ts) so the change goes up soon. */
 export function stampSetting(key: string, now: number = Date.now(), storage: StampStorage | null = realStorage()): void {
   if (!SYNCED_SETTING_KEYS.includes(key)) return;
   const stamps = loadStamps(storage);
   // always newer than what was there, even if the clock went backwards
   stamps[key] = Math.max(now, (stamps[key] ?? 0) + 1);
   saveStamps(stamps, storage);
+  notifySettingChanged(key);
 }

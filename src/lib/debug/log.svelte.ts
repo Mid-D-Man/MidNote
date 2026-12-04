@@ -4,6 +4,7 @@
 // unhandled promise rejections, console.error/warn calls anywhere in the
 // app) into a capped, reactive, on-device log the DebugPanel renders.
 import { untrack } from "svelte";
+import { DEV_TOOLS } from "$lib/build-info";
 
 export interface LogEntry {
   id: number;
@@ -20,6 +21,9 @@ export const logs = $state<LogEntry[]>([]);
 export const hasUnread = $state({ value: false });
 
 export function addLog(level: LogEntry["level"], ...args: unknown[]) {
+  // Round G1: a build without developer tools keeps no log at all (nothing could show it, and breadcrumbs name notes and
+  // actions). breadcrumb() and console.* keep working exactly as before; they just record nothing.
+  if (!DEV_TOOLS) return;
   const message = args
     .map((a) => {
       if (a instanceof Error) return `${a.name}: ${a.message}\n${a.stack ?? ""}`;
@@ -84,7 +88,7 @@ export function clearLogs() {
 let installed = false;
 
 export function installGlobalCapture() {
-  if (installed || typeof window === "undefined") return;
+  if (!DEV_TOOLS || installed || typeof window === "undefined") return;
   installed = true;
 
   const origError = console.error.bind(console);

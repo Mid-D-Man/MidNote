@@ -79,6 +79,8 @@ export interface SyncRemote {
   push(rows: PushRow[]): Promise<PushResult[]>;
   /** Rows after the cursor in (updated_at, id) order, at most `limit`. Throws SyncError. */
   pull(after: PullCursor | null, limit: number): Promise<RemoteRow[]>;
+  /** How many live (not deleted-forever) rows the account holds, for a progress bar. null = can't tell. Never throws. Optional. */
+  countLive?(): Promise<number | null>;
 }
 
 export interface SyncLocal {
@@ -274,6 +276,9 @@ export interface SyncDeps {
   userId: string;
   /** True when the person signed out (or the app is closing): stop at the next safe point. */
   shouldStop?(): boolean;
+  /** Restore from cloud: told how many rows were read so far out of how many there are (total null = not known). When this is
+   *  set the pull also counts the rows first and now and then lets the screen repaint, so a progress bar actually moves. */
+  onProgress?(p: { done: number; total: number | null }): void;
 }
 
 export interface SyncOptions {
@@ -381,6 +386,21 @@ async function pullAll(deps: SyncDeps, state: SyncState, res: SyncResult): Promi
   let hold: { at: PullCursor | null } | null = null;
   let lastRow: PullCursor | null = null;
 
+  // Progress (Restore from cloud only): how many rows there are, then how many are done. A page of 100 rows is applied without
+  // ever leaving the browser's task, so nothing would be drawn until the page ended: every ~40 ms the loop lets the screen repaint.
+  let total: number | null = null;
+  let done = 0;
+  let lastBreath = deps.now();
+  if (deps.onProgress) {
+    try {
+      total = (await deps.remote.countLive?.()) ?? null;
+    } catch {
+      total = null; // a bar without a total is still a bar
+    }
+    stopIfAsked(deps);
+    deps.onProgress({ done: 0, total });
+  }
+
   for (let page = 0; page < MAX_PAGES; page++) {
     stopIfAsked(deps);
     const rows = await deps.remote.pull(after, PULL_PAGE);
@@ -390,6 +410,15 @@ async function pullAll(deps: SyncDeps, state: SyncState, res: SyncResult): Promi
       if (out === "held" && !hold) hold = { at: prev };
       prev = { t: row.updated_at, id: row.id };
       lastRow = prev;
+      if (deps.onProgress && row.purged !== true) {
+        done++;
+        deps.onProgress({ done, total: total === null ? null : Math.max(total, done) });
+        if (deps.now() - lastBreath >= 40) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          lastBreath = deps.now();
+          stopIfAsked(deps);
+        }
+      }
     }
     // Save how far we got: the position of the last row, or the spot just before the first
     // row this app couldn't read (so a later, updated app still gets it).

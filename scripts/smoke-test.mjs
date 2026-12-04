@@ -32,6 +32,13 @@ if (!existsSync(BUILD_DIR)) {
   process.exit(1);
 }
 
+// Round G1: whether build/ was made with the developer tools (VITE_DEV_TOOLS=on, see src/lib/build-info.ts). The scenarios that touch
+// the debug panel or Settings -> Developer expect one thing or the other, so run the smoke with the SAME value the build was made with:
+//   npm run build && npm run smoke                                  the regular build (no developer tools)
+//   VITE_DEV_TOOLS=on npm run build && VITE_DEV_TOOLS=on npm run smoke
+const DEV_TOOLS = process.env.VITE_DEV_TOOLS === "on";
+const DEVELOPER_ROW = DEV_TOOLS ? { expectSelector: '[aria-label="Open Developer settings"]' } : { expectNoSelector: '[aria-label="Open Developer settings"]' };
+
 const now = new Date().toISOString();
 const NOTE_ID = "smoke-test-note-0001";
 const TODO_ID = "smoke-test-todo-0001";
@@ -267,10 +274,22 @@ const RV_LINES = [
 ];
 const syncNote = (id, title, lastModified, extra = {}) => ({ id, type: "regular", title, content: "x", tags: [], lastModified, isBookmarked: false, encrypted: false, ...extra });
 // Sync is MANUAL by default (the "Sync automatically" switch is off); these scenarios are about the automatic behaviour, so they switch it on.
-const SYNC_STORAGE = { "midnote:session": SESSION_VALID, "midnote:sync-auto": "on" };
+// Round G1: these signed-in phones are on the PREMIUM plan (automatic sync and every export format are premium): the plan the phone
+// last heard is kept in storage like a real premium phone's, and the fake server agrees. The plan scenarios below use their own.
+const PLAN_CACHE = (plan) => JSON.stringify({ v: 1, userId: SEED_UID, plan });
+const SYNC_STORAGE = { "midnote:session": SESSION_VALID, "midnote:sync-auto": "on", "midnote:plan": PLAN_CACHE("premium") };
 // ...and the same signed-in phone with the switch left alone (off).
-const SYNC_STORAGE_MANUAL = { "midnote:session": SESSION_VALID };
-const syncOnline = (sync) => ({ users: [SEED_USER], validAccess: ["AT-seed"], sync });
+const SYNC_STORAGE_MANUAL = { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("premium") };
+const syncOnline = (sync, plan = "premium") => ({ users: [SEED_USER], validAccess: ["AT-seed"], sync, plan });
+// a signed-in phone with NO plan row on the server: the free plan
+const FREE_PHONE = { storage: { "midnote:session": SESSION_VALID }, online: syncOnline({ rows: [] }, null) };
+const PREMIUM_PHONE = { storage: SYNC_STORAGE_MANUAL, online: syncOnline({ rows: [] }) };
+// ...an owner phone (the developer's own account: no payment, everything premium has), signed in with nothing kept from before
+const OWNER_PHONE = { storage: { "midnote:session": SESSION_VALID }, online: syncOnline({ rows: [] }, "owner") };
+const folderSeed = (n) => Array.from({ length: n }, (_, i) => smokeFolder(`f-plan-${i + 1}`, `Folder ${i + 1}`));
+const NEW_FOLDER = (name) => [{ click: "Add to this folder" }, { click: "New folder here" }, { type: { label: "New folder name", value: name } }, { click: "Create folder" }];
+// 20 tag names in the Notes list: exactly the free plan's tag limit
+const TAGS_20 = JSON.stringify({ notes: Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`), todos: [], boards: [] });
 const PUSH_CALL = "POST /rest/v1/rpc/midnote_push_entries";
 const PULL_CALL = "GET /rest/v1/midnote_entries";
 
@@ -401,7 +420,7 @@ function syncScenarios() {
         { wait: 1200 },
         { expectText: "synced with a different account" },
         { expectGlobalCount: { name: "__syncRows", substring: "", count: 0 } },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { click: "Add this phone's notes to this account" },
         { wait: 800 },
         { expectGlobalIncludes: { name: "__syncRows", substring: "n-theirs|live|Other account note" } },
@@ -476,7 +495,7 @@ function syncScenarios() {
         { wait: 1500 },
         { expectText: "Phone only note" },
         { expectNoText: "From the other phone" },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { click: "Cloud sync" },
         { wait: 800 },
         { expectText: "From the other phone" },
@@ -1589,6 +1608,93 @@ function syncScenarios() {
         { expectGlobalCount: { name: "__settingsRows", substring: "midnote:sync-auto|on|", count: 0 } },
       ],
     },
+    // Round G1: a changed setting goes up BY ITSELF a few seconds later. Before, settings only travelled inside a notes sync run, and
+    // with automatic sync off nothing started one: turning "Sync automatically" OFF was only ever sent if someone tapped Sync now.
+    {
+      name: "settings sync — turning Sync automatically off here reaches the cloud by itself (no Sync now)",
+      path: "/settings/account",
+      seed: [syncNote("n1", "A note", T_MID)],
+      storage: SYNC_STORAGE_MANUAL,
+      online: syncOnline({ rows: [] }),
+      steps: [
+        { wait: 800 },
+        { click: "Sync automatically" },
+        { wait: 1500 },
+        { expectGlobalIncludes: { name: "__settingsRows", substring: "midnote:sync-auto|on|" } },
+        { click: "Sync automatically" },
+        { wait: 4000 },
+        { expectGlobalIncludes: { name: "__settingsRows", substring: "midnote:sync-auto|off|" } },
+        { expectGlobalCount: { name: "__settingsRows", substring: "midnote:sync-auto|on|", count: 0 } },
+      ],
+    },
+    {
+      name: "settings sync — another setting (ruled lines) changed here is sent by itself, with the notes untouched",
+      path: "/",
+      seed: [syncNote("n1", "A note", T_MID)],
+      storage: SYNC_STORAGE_MANUAL,
+      online: syncOnline({ rows: [] }),
+      steps: [
+        { wait: 1000 },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
+        { click: "Open menu" },
+        { click: "Open settings" },
+        { wait: 300 },
+        { click: "Show note lines" },
+        { wait: 4000 },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "POST /rest/v1/rpc/midnote_merge_settings", count: 1 } },
+        { expectGlobalIncludes: { name: "__settingsRows", substring: "midnote:note-lines|true|" } },
+        // only the small settings call: no notes were pushed or pulled
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_push_entries", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "rest/v1/midnote_entries", count: 0 } },
+      ],
+    },
+    {
+      name: "settings sync — a tag added here is sent by itself",
+      path: "/settings/tags",
+      seed: SEED_ENTRIES,
+      storage: SYNC_STORAGE_MANUAL,
+      online: syncOnline({ rows: [] }),
+      steps: [
+        { wait: 600 },
+        { type: { label: "New shared tag", value: "Plot twist" } },
+        { click: "Add shared tag" },
+        { wait: 4000 },
+        { expectGlobalIncludes: { name: "__settingsRows", substring: "midnote:known-tags|" } },
+        { expectGlobalIncludes: { name: "__settingsRows", substring: "Plot twist" } },
+      ],
+    },
+    {
+      name: "settings sync — nothing is sent for a changed setting while signed out, or with Sync my settings off",
+      path: "/",
+      seed: [syncNote("n1", "A note", T_MID)],
+      storage: {},
+      online: syncOnline({ rows: [] }),
+      steps: [
+        { wait: 600 },
+        { click: "Open menu" },
+        { click: "Open settings" },
+        { wait: 300 },
+        { click: "Show note lines" },
+        { wait: 4000 },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
+      ],
+    },
+    {
+      name: "settings sync — Sync my settings off: a changed setting stays on this phone",
+      path: "/",
+      seed: [syncNote("n1", "A note", T_MID)],
+      storage: { ...SYNC_STORAGE_MANUAL, "midnote:sync-settings": "off" },
+      online: syncOnline({ rows: [] }),
+      steps: [
+        { wait: 600 },
+        { click: "Open menu" },
+        { click: "Open settings" },
+        { wait: 300 },
+        { click: "Show note lines" },
+        { wait: 4000 },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_merge_settings", count: 0 } },
+      ],
+    },
     {
       name: "settings sync — Auto save turned off here goes up, and the cloud turning it back on is followed",
       path: "/",
@@ -1765,7 +1871,7 @@ function syncScenarios() {
       online: syncOnline({}),
       steps: [
         { wait: 1200 },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { click: "Cloud sync" },
         { wait: 800 },
         { expectGlobalCount: { name: "__onlineCalls", substring: PUSH_CALL, count: 1 } },
@@ -1788,7 +1894,7 @@ function syncScenarios() {
         { expectSelector: 'input[aria-label="Email"]' },
         ...fillSignIn(A_USER.email, A_USER.password),
         { wait: 2500 }, // automatic sync would have started about 1.5 s after signing in
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { expectText: "Restore your notes?" }, // a phone that has never synced is offered the account's notes
         { clickSelector: ".cancel" },
         { wait: 300 },
@@ -1811,7 +1917,7 @@ function syncScenarios() {
         { expectText: "Off: sync when you tap the cloud button or Sync now." },
         { expectText: "Not synced yet" },
         { expectText: "1 change waiting to be sent. Tap Sync now to send them." },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { click: "Sync automatically" },
         { wait: 1200 },
         { expectSelector: '[aria-label="Sync automatically"][aria-checked="true"]' },
@@ -1837,7 +1943,7 @@ function syncScenarios() {
         { wait: 300 },
         { clickSelector: ".confirm" },
         { wait: 21500 },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { click: "Back" },
         { wait: 500 },
         { click: "Open Account settings" },
@@ -1863,7 +1969,7 @@ function syncScenarios() {
         ...fillSignIn(A_USER.email, A_USER.password),
         { wait: 2500 },
         { expectText: "Restore your notes?" },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
         { clickSelector: ".confirm" },
         { wait: 1200 },
         { expectText: "Cloud note one" },
@@ -1871,7 +1977,9 @@ function syncScenarios() {
         { expectText: "Only on this phone" },
         { expectText: "2 items brought to this phone." },
         { expectGlobalCount: { name: "__onlineCalls", substring: PUSH_CALL, count: 0 } },
-        { expectGlobalCount: { name: "__onlineCalls", substring: PULL_CALL, count: 1 } },
+        // Round G1: two reads of the entries: one only counts the rows (for the restore bar), one reads them
+        { expectGlobalCount: { name: "__onlineCalls", substring: PULL_CALL, count: 2 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "select=id&purged=eq.false&limit=1", count: 1 } },
       ],
     },
     {
@@ -1889,7 +1997,7 @@ function syncScenarios() {
         { clickSelector: ".cancel" },
         { wait: 600 },
         { expectNoText: "Cloud note one" },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
       ],
     },
     {
@@ -1907,7 +2015,7 @@ function syncScenarios() {
         ...fillSignIn(A_USER.email, A_USER.password),
         { wait: 2500 },
         { expectNoText: "Restore your notes?" },
-        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } },
+        { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } },
       ],
     },
     {
@@ -1932,7 +2040,8 @@ function syncScenarios() {
       path: "/",
       seed: [],
       storage: { "midnote:samples-decided": "examples-decided", "midnote:sync-auto": "on" },
-      online: { users: [A_USER], sync: { rows: [{ id: "n-cloud1", type: "regular", title: "Cloud note one", lastModified: T_MID }] } },
+      // Round G1: automatic sync is a premium feature, so this is a premium account (the phone waits for the plan before deciding)
+      online: { users: [A_USER], plan: "premium", sync: { rows: [{ id: "n-cloud1", type: "regular", title: "Cloud note one", lastModified: T_MID }] } },
       steps: [
         { click: "Cloud sync" },
         { expectSelector: 'input[aria-label="Email"]' },
@@ -1940,6 +2049,22 @@ function syncScenarios() {
         { wait: 3500 },
         { expectNoText: "Restore your notes?" },
         { expectText: "Cloud note one" },
+      ],
+    },
+    {
+      name: "sync — restore: a FREE account with automatic sync stored as on is treated as manual: signing in offers the restore",
+      path: "/",
+      seed: [],
+      storage: { "midnote:samples-decided": "examples-decided", "midnote:sync-auto": "on" },
+      online: { users: [A_USER], sync: { rows: [{ id: "n-cloud1", type: "regular", title: "Cloud note one", lastModified: T_MID }] } },
+      steps: [
+        { click: "Cloud sync" },
+        { expectSelector: 'input[aria-label="Email"]' },
+        ...fillSignIn(A_USER.email, A_USER.password),
+        { wait: 3500 },
+        { expectText: "Restore your notes?" },
+        { expectNoText: "Cloud note one" },
+        { expectGlobalCount: { name: "__onlineCalls", substring: PUSH_CALL, count: 0 } },
       ],
     },
     {
@@ -1982,12 +2107,95 @@ function syncScenarios() {
         { expectText: "Nothing to restore" },
       ],
     },
+    // Round G1: Restore from cloud is a full-screen sequence (stages, a bar, a count) that blocks the screen while it runs.
+    {
+      name: "sync — restore: a full-screen sequence with the item count and a bar, then the result",
+      path: "/settings/account",
+      seed: [syncNote("n-local", "Only on this phone", T_MID)],
+      storage: SYNC_STORAGE_MANUAL,
+      // every server call takes 200 ms here, so the stages are on screen long enough to be looked at: counting the rows, reading
+      // them, settings, pictures; then the finished frame is held for 500 ms
+      online: syncOnline({
+        delayMs: 200,
+        rows: [
+          { id: "n-a", type: "regular", title: "Cloud note A", lastModified: T_MID },
+          { id: "n-b", type: "regular", title: "Cloud note B", lastModified: T_MID },
+          { id: "n-c", type: "regular", title: "Cloud note C", lastModified: T_MID },
+        ],
+      }),
+      steps: [
+        { wait: 800 },
+        { expectNoSelector: '[role="progressbar"]' },
+        { click: "Restore from cloud" },
+        { wait: 40 },
+        // at once: the overlay, its bar, and what it is doing
+        { expectSelector: '[role="progressbar"]' },
+        // (the stage it is on depends on how fast this machine is: the first words are "Contacting the cloud", then the notes,
+        // settings and pictures stages, so only the shared start is asserted)
+        { expectText: "Restoring your" },
+        { wait: 50 },
+        // the rows are in: the count and a full bar (the finished frame stays for only half a second and every step here costs
+        // time, so just these two are asserted inside it; the "Restore complete" words are checked in the next scenario)
+        { expectSelectorText: { selector: ".overlay .count", text: "3 / 3 items · 100%" } },
+        { expectSelector: '[role="progressbar"][aria-valuenow="3"][aria-valuemax="3"]' },
+        { wait: 1000 },
+        // and then it is gone and the usual result is told
+        { expectNoSelector: '[role="progressbar"]' },
+        { expectStored: "Cloud note C" },
+        { expectText: "3 items brought to this phone." },
+        // only the row count and the pull were asked of the entries: nothing was sent
+        { expectGlobalCount: { name: "__onlineCalls", substring: PUSH_CALL, count: 0 } },
+      ],
+    },
+    {
+      name: "sync — restore: the server can't say how many, so the bar has no end but the count still runs",
+      path: "/settings/account",
+      seed: [syncNote("n-local", "Only on this phone", T_MID)],
+      storage: SYNC_STORAGE_MANUAL,
+      online: syncOnline({
+        delayMs: 200,
+        noCount: true,
+        rows: [
+          { id: "n-a", type: "regular", title: "Cloud note A", lastModified: T_MID },
+          { id: "n-b", type: "regular", title: "Cloud note B", lastModified: T_MID },
+        ],
+      }),
+      steps: [
+        { wait: 800 },
+        { click: "Restore from cloud" },
+        { wait: 40 },
+        { expectSelector: '[role="progressbar"]' },
+        { expectText: "Getting ready" },
+        { wait: 50 },
+        { expectText: "Restore complete" },
+        { wait: 1700 },
+        { expectNoSelector: '[role="progressbar"]' },
+        { expectText: "2 items brought to this phone." },
+      ],
+    },
+    {
+      name: "sync — restore: the overlay covers the screen while it runs, and a failed restore closes it again",
+      path: "/settings/account",
+      seed: [syncNote("n-local", "Only on this phone", T_MID)],
+      storage: SYNC_STORAGE_MANUAL,
+      online: syncOnline({ delayMs: 200, status: { pull: 500 }, rows: [{ id: "n-a", type: "regular", title: "Cloud note A", lastModified: T_MID }] }),
+      steps: [
+        { wait: 800 },
+        { click: "Restore from cloud" },
+        { wait: 40 },
+        { expectSelector: '.overlay[aria-busy="true"]' },
+        { wait: 1200 },
+        { expectNoSelector: '[role="progressbar"]' },
+        { expectNoSelector: '.overlay' },
+        { expectNoText: "Restore complete" },
+      ],
+    },
     {
       name: "sync — signed out: nothing is asked of the server",
       path: "/",
       seed: [syncNote("n1", "Offline note", T_MID)],
       online: syncOnline({}),
-      steps: [{ wait: 1200 }, { expectText: "Offline note" }, { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", count: 0 } }],
+      steps: [{ wait: 1200 }, { expectText: "Offline note" }, { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_", exclude: "midnote_plans", count: 0 } }],
     },
   ];
 }
@@ -2563,8 +2771,9 @@ function accountScenarios() {
         { wait: 400 },
         { expectText: "The server had a problem" },
         { expectNoText: "Please wait" },
-        { click: "Debug panel" },
-        { expectText: "account: sign-up failed (server 500: Database error saving new user)" },
+        ...(DEV_TOOLS
+          ? [{ click: "Debug panel" }, { expectText: "account: sign-up failed (server 500: Database error saving new user)" }]
+          : [{ expectNoSelector: '[aria-label="Debug panel"]' }]),
         { expectNotStored: "FAKEAT-" },
       ],
     },
@@ -3472,7 +3681,8 @@ const SCENARIOS = [
       { wait: 400 },
       { expectText: "pasted line two" },
       { expectText: "pasted line four" },
-      { expectText: "paste event:" },
+      // the log line is read off the debug panel, which only a build with developer tools has (src/lib/build-info.ts)
+      DEV_TOOLS ? { expectText: "paste event:" } : { expectNoText: "paste event:" },
     ],
   },
   // Round 29: checklist through the real toolbar button and the real
@@ -3521,6 +3731,7 @@ const SCENARIOS = [
     name: "note — export as PDF + Word",
     path: `/note/${NOTE_ID}`,
     seed: SEED_ENTRIES,
+    ...PREMIUM_PHONE, // PDF and Word are premium formats
     steps: [
       { click: "More" },
       { click: "Export as" },
@@ -3539,12 +3750,14 @@ const SCENARIOS = [
     name: "todo — export as PDF",
     path: `/todo/${TODO_ID}`,
     seed: SEED_ENTRIES,
+    ...PREMIUM_PHONE,
     steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as PDF" }, { wait: 500 }, { expectDownload: { ext: ".pdf", magic: "%PDF-", minBytes: 700 } }],
   },
   {
     name: "board — export as Word",
     path: `/board/${BOARD_ID}`,
     seed: SEED_ENTRIES,
+    ...PREMIUM_PHONE,
     steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Word document" }, { wait: 500 }, { expectDownload: { ext: ".docx", magic: "PK", minBytes: 1500 } }],
   },
   // Round 30: Comments. Post two, confirm both reach STORAGE (saveEntry),
@@ -5676,11 +5889,11 @@ const SCENARIOS = [
   // Android reports "cancelled" even after a successful send: no toast either way.
   { name: "note — share cancelled is silent", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, share: "cancel", steps: [{ click: "More" }, { click: "Share" }, { wait: 200 }, { expectGlobalIncludes: { name: "__shareCalls", substring: "native:" } }, { expectNoText: "Couldn" }, { expectNoText: "Copied to clipboard" }] },
   // Round 34: Markdown export. Real bytes, starting with the title as an H1.
-  { name: "note — export markdown", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
-  { name: "todo — export markdown", path: `/todo/${TODO_ID}`, seed: SEED_ENTRIES, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test todo", minBytes: 20 } }] },
+  { name: "note — export markdown", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, ...PREMIUM_PHONE, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
+  { name: "todo — export markdown", path: `/todo/${TODO_ID}`, seed: SEED_ENTRIES, ...PREMIUM_PHONE, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test todo", minBytes: 20 } }] },
   // Round 34: the top-bar download button opens the same format picker (it
   // used to write a .txt straight away), so a single tap path reaches Markdown.
-  { name: "note — top-bar export opens picker", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, steps: [{ click: "Export" }, { expectSelector: '[aria-label="Export as Markdown"]' }, { expectSelector: '[aria-label="Export as PDF"]' }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
+  { name: "note — top-bar export opens picker", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, ...PREMIUM_PHONE, steps: [{ click: "Export" }, { expectSelector: '[aria-label="Export as Markdown"]' }, { expectSelector: '[aria-label="Export as PDF"]' }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
   // Round 34: editing a comment through the real sheet. Post one, edit it,
   // and the SAVED text is the edited one (the old text is gone from storage).
   {
@@ -6353,7 +6566,7 @@ const SCENARIOS = [
       { expectSelector: '[aria-label="Open Read aloud settings"]' },
       { expectSelector: '[aria-label="Open Trash settings"]' },
       { expectSelector: '[aria-label="Open Privacy & security settings"]' },
-      { expectSelector: '[aria-label="Open Developer settings"]' },
+      DEVELOPER_ROW,
       // the panel is closed behind the page
       { expectNoSelector: '[aria-label="Open advanced settings"]' },
     ],
@@ -6390,8 +6603,14 @@ const SCENARIOS = [
   },
   // A settings page opened by address (no history behind it) still goes up one level.
   { name: "settings — Back from a page opened directly", path: "/settings/fonts", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectSelector: '[aria-label="Import font"]' }, { click: "Back" }, { wait: 500 }, { expectText: "Note lines" }, { expectNoSelector: '[aria-label="Import font"]' }] },
-  { name: "settings — unknown page", path: "/settings/nope", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "That settings page doesn't exist." }, { click: "Back" }, { wait: 500 }, { expectSelector: '[aria-label="Open Developer settings"]' }] },
-  { name: "settings — privacy and developer pages", path: "/settings/privacy", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "App password" }, { expectText: "Not set yet" }, { click: "Back" }, { wait: 500 }, { click: "Open Developer settings" }, { wait: 400 }, { expectText: "Debug panel" }, { expectSelector: '[aria-label="Show debug panel"]' }] },
+  { name: "settings — unknown page", path: "/settings/nope", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "That settings page doesn't exist." }, { click: "Back" }, { wait: 500 }, DEVELOPER_ROW] },
+  ...(DEV_TOOLS
+    ? [{ name: "settings — privacy and developer pages", path: "/settings/privacy", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "App password" }, { expectText: "Not set yet" }, { click: "Back" }, { wait: 500 }, { click: "Open Developer settings" }, { wait: 400 }, { expectText: "Debug panel" }, { expectSelector: '[aria-label="Show debug panel"]' }] }]
+    : [
+        // A build without the developer tools: no Developer row, no panel button, and its address is just "no such page".
+        { name: "settings — privacy page; a build without developer tools has no Developer page", path: "/settings/privacy", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "App password" }, { click: "Back" }, { wait: 500 }, { expectSelector: '[aria-label="Open Privacy & security settings"]' }, DEVELOPER_ROW, { expectNoSelector: '[aria-label="Debug panel"]' }] },
+        { name: "settings — /settings/developer does not exist without developer tools", path: "/settings/developer", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "That settings page doesn't exist." }, { expectNoSelector: '[aria-label="Show debug panel"]' }] },
+      ]),
   // The Theme sheet's Back arrow returns to the Settings panel it was opened from; the panel's Back returns to the menu.
   {
     name: "settings — Back from the theme sheet and from the panel",
@@ -6543,6 +6762,178 @@ const SCENARIOS = [
   },
   // Round 47: folders. The Folders tab is a browser; the other tabs keep listing everything.
   { name: "folders — a fresh install has the Examples folder", path: "/", steps: [{ clickSelector: FOLDER_TAB }, { expectText: "Examples" }, { expectText: "2 notes · 1 todo · 1 board" }, { expectSelector: ".tag" }] },
+  // ---- Round G1: the freemium GATING pass. Free: 5 folders, 20 tags, sync by tapping Sync now, plain-text export. Premium and owner
+  // (the developer's own account, set by hand in the database): no limits. A limit only stops something NEW being made.
+  {
+    name: "plan — free: the 6th folder is refused and the five stay",
+    path: "/",
+    seed: folderSeed(5),
+    steps: [{ clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectText: "The free plan has up to 5 folders." }, { expectNotStored: "Sixth" }, { expectText: "Folder 5" }],
+  },
+  {
+    name: "plan — free: the 5th folder is allowed",
+    path: "/",
+    seed: folderSeed(4),
+    steps: [{ clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Fifth"), { expectStored: "Fifth" }, { expectNoText: "The free plan" }],
+  },
+  {
+    name: "plan — free: the built-in Examples folder does not count towards the five",
+    path: "/",
+    seed: [...folderSeed(4), smokeFolder("sample-folder-examples", "Examples")],
+    steps: [{ clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Fifth"), { expectStored: "Fifth" }, { expectNoText: "The free plan" }],
+  },
+  {
+    name: "plan — free: an account already past the limit keeps every folder and just can't make another",
+    path: "/",
+    seed: folderSeed(7),
+    steps: [{ clickSelector: FOLDER_TAB }, { expectText: "Folder 1" }, { expectText: "Folder 7" }, ...NEW_FOLDER("Eighth"), { expectText: "The free plan has up to 5 folders." }, { expectNotStored: "Eighth" }, { expectText: "Folder 7" }],
+  },
+  {
+    name: "plan — owner: no folder limit (the plan comes from the server)",
+    path: "/",
+    seed: folderSeed(5),
+    ...OWNER_PHONE,
+    steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectStored: "Sixth" }, { expectNoText: "The free plan" }],
+  },
+  {
+    name: "plan — a premium phone that can't reach the server keeps the plan it had",
+    path: "/",
+    seed: folderSeed(5),
+    storage: SYNC_STORAGE_MANUAL,
+    online: { ...syncOnline({ rows: [] }), planStatus: 500 },
+    steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectStored: "Sixth" }],
+  },
+  {
+    name: "plan — a plan kept for another account is not inherited",
+    path: "/",
+    seed: folderSeed(5),
+    storage: { "midnote:session": SESSION_VALID, "midnote:plan": JSON.stringify({ v: 1, userId: "99999999-9999-4999-8999-999999999999", plan: "owner" }) },
+    online: { ...syncOnline({ rows: [] }), planStatus: 500 },
+    steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectText: "The free plan has up to 5 folders." }, { expectNotStored: "Sixth" }],
+  },
+  {
+    name: "plan — the plans table not being on the server yet means free, never an error",
+    path: "/",
+    seed: folderSeed(5),
+    storage: { "midnote:session": SESSION_VALID },
+    online: { ...syncOnline({ rows: [] }), planStatus: 404 },
+    steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectText: "The free plan has up to 5 folders." }],
+  },
+  {
+    name: "plan — Settings -> Account shows the plan (free)",
+    path: "/settings/account",
+    seed: SEED_ENTRIES,
+    ...FREE_PHONE,
+    steps: [{ wait: 600 }, { expectText: "Plan" }, { expectText: "Free" }],
+  },
+  {
+    name: "plan — Settings -> Account shows the plan (owner)",
+    path: "/settings/account",
+    seed: SEED_ENTRIES,
+    ...OWNER_PHONE,
+    steps: [{ wait: 600 }, { expectText: "Plan" }, { expectText: "Owner" }, { expectNoText: "Free" }],
+  },
+  {
+    name: "plan — free: a 21st tag name is refused, an existing name is not",
+    path: "/settings/tags",
+    seed: [smokeFolder("f-x", "X")],
+    storage: { "midnote:known-tags": TAGS_20 },
+    steps: [
+      { wait: 400 },
+      { type: { label: "New shared tag", value: "Overflow" } },
+      { click: "Add shared tag" },
+      { expectText: "Tag limit reached" },
+      { expectText: "The free plan has up to 20 tags." },
+      { expectNotStored: "Overflow" },
+      // a name that is already in the Notes list is not new: it is just made shared
+      { type: { label: "New shared tag", value: "T01" } },
+      { click: "Add shared tag" },
+      { expectText: "Shared tag added" },
+    ],
+  },
+  {
+    name: "plan — owner: a 21st tag name is fine",
+    path: "/settings/tags",
+    seed: [smokeFolder("f-x", "X")],
+    storage: { "midnote:known-tags": TAGS_20, ...OWNER_PHONE.storage },
+    online: OWNER_PHONE.online,
+    steps: [{ wait: 600 }, { type: { label: "New shared tag", value: "Overflow" } }, { click: "Add shared tag" }, { expectText: "Shared tag added" }, { expectStored: "Overflow" }],
+  },
+  {
+    name: "plan — free: Sync automatically can't be switched on (it says why), Sync now is still there",
+    path: "/settings/account",
+    seed: [syncNote("n1", "A note", T_MID)],
+    ...FREE_PHONE,
+    steps: [
+      { wait: 500 },
+      { click: "Sync automatically" },
+      { expectText: "Automatic sync is a premium feature" },
+      { expectSelector: '[aria-label="Sync automatically"][aria-checked="false"]' },
+      { expectNotStored: "midnote:sync-auto" },
+      { expectSelector: '[aria-label="Sync now"]' },
+    ],
+  },
+  {
+    name: "plan — premium: Sync automatically switches on",
+    path: "/settings/account",
+    seed: [syncNote("n1", "A note", T_MID)],
+    ...PREMIUM_PHONE,
+    steps: [{ wait: 500 }, { click: "Sync automatically" }, { wait: 800 }, { expectSelector: '[aria-label="Sync automatically"][aria-checked="true"]' }, { expectNoText: "premium feature" }],
+  },
+  {
+    name: "plan — free: a stored 'automatic sync on' does nothing by itself and the switch reads off",
+    path: "/settings/account",
+    seed: [syncNote("n1", "A note", T_MID)],
+    storage: { "midnote:session": SESSION_VALID, "midnote:sync-auto": "on" },
+    online: syncOnline({ rows: [] }, null),
+    steps: [
+      { wait: 1200 },
+      { expectSelector: '[aria-label="Sync automatically"][aria-checked="false"]' },
+      { expectGlobalCount: { name: "__onlineCalls", substring: PUSH_CALL, count: 0 } },
+    ],
+  },
+  {
+    name: "plan — free: Word, PDF and Markdown say Premium and export nothing; plain text still exports",
+    path: `/note/${NOTE_ID}`,
+    seed: SEED_ENTRIES,
+    steps: [
+      { click: "More" },
+      { click: "Export as" },
+      { expectText: "Premium" },
+      { click: "Export as Word document" },
+      { expectText: "Word document is a premium format" },
+      { click: "Export as PDF" },
+      { click: "Export as Markdown" },
+      { wait: 300 },
+      { expectDownloadCount: 0 },
+      { click: "Export as Plain text" },
+      { wait: 500 },
+      { expectDownload: { ext: ".txt", minBytes: 5 } },
+    ],
+  },
+  // Round G1: tapping a folder that holds a subfolder opened the subfolder too. A tap acts on pointerup; the list re-draws at once with
+  // the opened folder's rows, and the click the phone sends right after lands on the row NOW under the finger (the subfolder, which is
+  // listed first) and opened that as well. Any click straight after a tap is ignored now.
+  {
+    name: "folders — tapping a folder that holds a subfolder opens that folder only, not the subfolder as well",
+    path: "/",
+    seed: [smokeFolder("f-top", "Projects"), smokeFolder("f-sub", "Ideas", "f-top"), smokeFolder("f-deep", "Sketches", "f-sub")],
+    steps: [
+      { clickSelector: FOLDER_TAB },
+      { expectText: "Projects" },
+      // the phone's tap on "Projects": its click then lands on the row now where Projects was, which is "Ideas"
+      { phoneTap: { press: '[aria-label="Folder Projects"]', clickLandsOn: '[aria-label="Folder Ideas"]' } },
+      { wait: 400 },
+      // inside Projects only: Ideas is listed, and we did not go on into it (Sketches would be showing)
+      { expectSelector: '[aria-label="Folder Ideas"]' },
+      { expectNoSelector: '[aria-label="Folder Sketches"]' },
+      // a real second tap still opens it
+      { phoneTap: { press: '[aria-label="Folder Ideas"]', clickLandsOn: '[aria-label="Folder Sketches"]' } },
+      { wait: 400 },
+      { expectSelector: '[aria-label="Folder Sketches"]' },
+      { expectNoSelector: '[aria-label="Folder Ideas"]' },
+    ],
+  },
   {
     name: "folders — open a folder: its items, the inherited tag, the path",
     path: "/",
@@ -7937,7 +8328,12 @@ function runScenario(scenario) {
 // contains that text — for iterating on one feature, and for negative
 // controls (break the feature, watch only its scenario fail) that would
 // otherwise blow the 300 s command limit running everything.
-const SELECTED = process.env.SMOKE_ONLY ? SCENARIOS.filter((sc) => sc.name.includes(process.env.SMOKE_ONLY)) : SCENARIOS;
+// Round G1: `SMOKE_SHARD=2/6 npm run smoke` runs every 6th scenario starting at the 2nd, so the whole suite can be split over several
+// runs at once (each on its own copy of the machine's time) without any scenario being run twice or skipped: shards 1/6 .. 6/6 together are everything.
+const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.SMOKE_SHARD ?? "");
+const BY_NAME = process.env.SMOKE_ONLY ? SCENARIOS.filter((sc) => sc.name.includes(process.env.SMOKE_ONLY)) : SCENARIOS;
+// `SMOKE_SKIP=34` leaves out the first 34 of whatever was chosen: picks a long run up again where a time limit stopped it.
+const SELECTED = (SHARD ? BY_NAME.filter((_, i) => i % Number(SHARD[2]) === Number(SHARD[1]) - 1) : BY_NAME).slice(Number(process.env.SMOKE_SKIP ?? 0) || 0);
 if (SELECTED.length === 0) {
   console.error(`SMOKE_ONLY="${process.env.SMOKE_ONLY}" matched no scenario.`);
   process.exit(1);

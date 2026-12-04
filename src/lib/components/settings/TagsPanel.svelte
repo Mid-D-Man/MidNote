@@ -42,6 +42,8 @@
     breadcrumb(`settings: shared tag ${result}`);
     if (result === "built-in") {
       pushToast({ title: "That one is built in", description: `"${name}" is already in your tag lists.` });
+    } else if (result === "limit") {
+      // the tag limit's own message was shown by the gate: keep what was typed
     } else if (result === "exists") {
       pushToast({ title: "Already a shared tag", description: `"${name}" is already in Notes, Todos and Boards.` });
     } else {

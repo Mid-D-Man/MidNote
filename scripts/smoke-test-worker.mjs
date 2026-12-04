@@ -557,6 +557,12 @@ if (process.env.SMOKE_ONLINE) {
       mirror();
       return json(200, { results, count: live().length, bytes: live().reduce((n, r) => n + r.size, 0) });
     }
+    // Round G1: the account's plan. No row = the free plan, like the real table; spec.plan puts one there; spec.planStatus makes
+    // the server answer with that error instead (a table that isn't there yet is 404, a server having a bad moment is 500).
+    if (u.pathname === "/rest/v1/midnote_plans" && init.method === "GET") {
+      if (spec.planStatus) return json(spec.planStatus, { code: spec.planStatus === 404 ? "42P01" : "XX000", message: "fake server trouble" });
+      return json(200, spec.plan ? [{ plan: spec.plan }] : []);
+    }
     if (u.pathname === "/rest/v1/midnote_entries" && init.method === "GET") {
       if (spec.sync.status?.pull) return json(spec.sync.status.pull, { message: "fake server trouble" });
       let after = null;
@@ -572,6 +578,12 @@ if (process.env.SMOKE_ONLINE) {
         .filter((r) => !after || r.updated_at > after.us || (after.id !== null && r.updated_at === after.us && r.id > after.id))
         .slice(0, limit)
         .map((r) => ({ ...r, updated_at: syncFmt(r.updated_at) }));
+      // Round G1: `Prefer: count=exact` (Restore from cloud's progress bar) gets the total in Content-Range like PostgREST;
+      // spec.sync.noCount leaves it out, to see the bar without a known end.
+      if (init.headers && init.headers.Prefer === "count=exact") {
+        const live = [...sync.rows.values()].filter((r) => !r.purged).length;
+        return { status: 200, text: async () => JSON.stringify(list), headers: { get: (n) => (!spec.sync.noCount && String(n).toLowerCase() === "content-range" ? `0-0/${live}` : null) } };
+      }
       return json(200, list);
     }
     return null;
@@ -996,7 +1008,8 @@ if (STEPS.length > 0 && errors.length === 0) {
       // reminder backend's __reminderCalls).
       const spec = step.expectGlobalIncludes ?? step.expectGlobalCount;
       const lines = Array.isArray(globalThis[spec.name]) ? globalThis[spec.name] : [];
-      const hits = lines.filter((l) => String(l).includes(spec.substring)).length;
+      // `exclude` (optional): a line that also contains this is not counted (e.g. the plan lookup is not a sync call)
+      const hits = lines.filter((l) => String(l).includes(spec.substring) && !(spec.exclude && String(l).includes(spec.exclude))).length;
       if (step.expectGlobalIncludes && hits === 0) {
         errors.push(new Error(`${where}: no entry in ${spec.name} contains "${spec.substring}". Recorded: ${JSON.stringify(lines).slice(0, 300)}`));
         break;
@@ -1094,6 +1107,30 @@ if (STEPS.length > 0 && errors.length === 0) {
       el.dispatchEvent(make("pointerdown"));
       await new Promise((r) => setTimeout(r, 700));
       el.dispatchEvent(make("pointerup"));
+    } else if (step.phoneTap) {
+      // Round G1: a finger tap the way a PHONE delivers it. pointerdown and pointerup go to the pressed element; the page may
+      // change under the finger in response (a folder opening); and only THEN does the browser send the click, to whatever
+      // is now at that spot, not to the element that was pressed. step.phoneTap = { press: selector, clickLandsOn: selector }.
+      const el = target.querySelector(step.phoneTap.press);
+      if (!el) {
+        errors.push(new Error(`${where}: nothing matched ${step.phoneTap.press} to tap.`));
+        break;
+      }
+      const make = (type) => {
+        const init = { bubbles: true, cancelable: true, clientX: 5, clientY: 5, isPrimary: true, pointerId: 1 };
+        if (typeof w.PointerEvent === "function") return new w.PointerEvent(type, init);
+        return Object.assign(new w.MouseEvent(type, init), { isPrimary: true });
+      };
+      el.dispatchEvent(make("pointerdown"));
+      await new Promise((r) => setTimeout(r, 30));
+      el.dispatchEvent(make("pointerup"));
+      await new Promise((r) => setTimeout(r, 30)); // the page re-draws
+      const landed = target.querySelector(step.phoneTap.clickLandsOn);
+      if (landed) landed.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+      else if (step.phoneTap.clickLandsOn) {
+        errors.push(new Error(`${where}: after the tap nothing matched ${step.phoneTap.clickLandsOn} for the click to land on.`));
+        break;
+      }
     } else if (step.touchDrag) {
       // A finger dragging on an element: touchstart, a few touchmoves, then (after an optional hold) touchend. jsdom has no
       // real touch input, so the events are plain Events carrying the `touches` list the page reads.
