@@ -6,8 +6,9 @@
 //
 //   free     notes, todos and boards without limit; up to 5 folders; up to 20 tags (all lists together, built-in tags not counted);
 //            up to 10 pictures of their own (backgrounds and icons together); sync only when the person taps Sync now;
-//            one export format (plain text)
-//   premium  no folder or tag limit; 100 pictures; automatic sync; every export format
+//            one export format (plain text); the standard AI credit allowance
+//   premium  no folder or tag limit; 100 pictures; automatic sync; every export format; 3x the AI credit allowance (the daily cap and
+//            the monthly floor, per person: the shared daily pool every AI request also has to fit in is the same for everybody)
 //   owner    the developer's own account: everything premium has, without paying (set by hand in the database, never by the app)
 //
 // Always free, never gated: notes, todos and boards themselves, settings sync, backup and restore, the app lock, reading what is
@@ -32,6 +33,12 @@ export interface PlanLimits {
    * here are only shown on the Premium screen. scripts/check-plan-limits.mjs fails the build if they differ from the SQL.
    */
   cloudPictures: { items: number; bytes: number };
+  /**
+   * How many times the standard AI daily cap and monthly credit floor this plan gets, per person. ENFORCED BY THE SERVER
+   * (midnote_ai_plan_limits in supabase/midnote-011-ai-plans.sql, read by midnote_ai_reserve); the number here is only shown on the
+   * Premium screen. scripts/check-plan-limits.mjs fails the build if it differs from the SQL. Free is always 1.
+   */
+  aiCredits: number;
   /** May "Sync automatically" be on. Syncing by tapping Sync now is free for everyone. */
   autoSync: boolean;
   /** Export-as formats open to this plan. */
@@ -41,9 +48,9 @@ export interface PlanLimits {
 const ALL_EXPORT_FORMATS: readonly DocFormat[] = ["txt", "md", "docx", "pdf"];
 
 export const LIMITS: Readonly<Record<PlanId, PlanLimits>> = {
-  free: { folders: 5, tags: 20, pictures: 10, cloudPictures: { items: 10, bytes: 4194304 }, autoSync: false, exportFormats: ["txt"] },
-  premium: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
-  owner: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
+  free: { folders: 5, tags: 20, pictures: 10, cloudPictures: { items: 10, bytes: 4194304 }, aiCredits: 1, autoSync: false, exportFormats: ["txt"] },
+  premium: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, aiCredits: 3, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
+  owner: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, aiCredits: 3, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
 };
 
 /** What the server said, as a plan. Anything that is not exactly a known plan name is "free": a typo or a new name from a newer
@@ -90,6 +97,10 @@ function megabytes(bytes: number): string {
   return `${Math.round(bytes / 1048576)} MB`;
 }
 
+function aiCreditsText(times: number): string {
+  return times <= 1 ? "Standard" : `${times}× as many`;
+}
+
 export interface ComparisonRow {
   label: string;
   free: string;
@@ -105,6 +116,7 @@ export function comparisonRows(): ComparisonRow[] {
     { label: "Tags", free: count(f.tags), premium: count(p.tags) },
     { label: "Your own pictures", free: count(f.pictures), premium: count(p.pictures) },
     { label: "Pictures in the cloud", free: `${f.cloudPictures.items} · ${megabytes(f.cloudPictures.bytes)}`, premium: `${p.cloudPictures.items} · ${megabytes(p.cloudPictures.bytes)}` },
+    { label: "AI credits", free: aiCreditsText(f.aiCredits), premium: aiCreditsText(p.aiCredits) },
     { label: "Sync", free: "Sync now", premium: "Automatic" },
     { label: "Export as", free: f.exportFormats.map((x) => FORMAT_NAMES[x]).join(", "), premium: p.exportFormats.map((x) => FORMAT_NAMES[x]).join(", ") },
   ];

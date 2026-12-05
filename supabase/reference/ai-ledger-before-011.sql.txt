@@ -1,0 +1,348 @@
+-- Brought to u by MidManStudio
+-- REFERENCE ONLY, DO NOT RUN. The MidNote AI ledger functions exactly as the LIVE Supabase project had them on 2026-12-05 (read there with
+-- pg_get_functiondef), i.e. BEFORE supabase/midnote-011-ai-plans.sql. Running this file would put the old versions of midnote_ai_reserve and
+-- midnote_ai_status back and undo 011. It is kept so the next chat does not have to ask for the definitions again.
+--
+-- The tables these functions use (columns as read from the live project):
+--   midnote_ai_settings(id boolean, enabled boolean, signup_grant int, monthly_floor int, user_daily_cap int, user_per_minute int,
+--                       user_max_inflight int, new_grants_per_day int, hold_expiry_seconds int, retention_days int)   one row
+--   midnote_ai_providers(provider text, label text, daily_cap int, enabled boolean)
+--   midnote_ai_models(model text, provider text, label text, in_rate numeric, out_rate numeric, max_output int, max_input_tokens int, enabled boolean, is_default boolean)
+--   midnote_ai_accounts(user_id uuid, balance int, granted_total bigint, used_day date, used_today int, next_topup_at timestamptz, created_at timestamptz)
+--   midnote_ai_pool(day date, provider text, reserved int, spent int, exhausted boolean)
+--   midnote_ai_requests(id uuid, user_id uuid, day date, provider text, model text, feature text, reserved int, charged int, in_tokens int, out_tokens int, status text, created_at timestamptz, settled_at timestamptz)
+--
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_cost(p_in numeric, p_out numeric, p_in_rate numeric, p_out_rate numeric)
+ RETURNS integer
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+select greatest(1, ceil(p_in * p_in_rate / 1000000.0 + p_out * p_out_rate / 1000000.0))::int
+$function$;
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_expire_holds(p_user uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  v_expiry int;
+begin
+  select hold_expiry_seconds into v_expiry from public.midnote_ai_settings;
+  for r in
+    select id, reserved, day, provider
+      from public.midnote_ai_requests
+     where user_id = p_user and status = 'held'
+       and created_at < now() - make_interval(secs => v_expiry)
+       for update skip locked
+  loop
+    update public.midnote_ai_requests
+       set status = 'expired', charged = r.reserved, settled_at = now()
+     where id = r.id;
+    update public.midnote_ai_accounts
+       set balance = balance + r.reserved,
+           used_today = case when used_day = r.day then greatest(0, used_today - r.reserved) else used_today end
+     where user_id = p_user;
+    update public.midnote_ai_pool
+       set reserved = greatest(0, reserved - r.reserved), spent = spent + r.reserved
+     where day = r.day and provider = r.provider;
+  end loop;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_prune()
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  v_days int;
+begin
+  select retention_days into v_days from public.midnote_ai_settings;
+  delete from public.midnote_ai_requests
+   where id in (select id from public.midnote_ai_requests
+                 where created_at < now() - make_interval(days => v_days) and status <> 'held'
+                 limit 200);
+  delete from public.midnote_ai_pool where day < (now() at time zone 'utc')::date - 60;
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_release(p_request uuid, p_exhausted boolean DEFAULT false)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r        public.midnote_ai_requests%rowtype;
+  v_today  date := (now() at time zone 'utc')::date;
+begin
+  select * into r from public.midnote_ai_requests where id = p_request for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'unknown-request');
+  end if;
+  if r.status <> 'held' then
+    return jsonb_build_object('ok', true, 'already', true, 'status', r.status);
+  end if;
+
+  perform 1 from public.midnote_ai_accounts where user_id = r.user_id for update;
+  update public.midnote_ai_accounts
+     set balance = balance + r.reserved,
+         used_today = case when used_day = r.day then greatest(0, used_today - r.reserved) else used_today end
+   where user_id = r.user_id;
+
+  update public.midnote_ai_pool
+     set reserved = greatest(0, reserved - r.reserved)
+   where day = r.day and provider = r.provider;
+
+  if p_exhausted then
+    insert into public.midnote_ai_pool (day, provider) values (v_today, r.provider) on conflict do nothing;
+    update public.midnote_ai_pool set exhausted = true where day = v_today and provider = r.provider;
+  end if;
+
+  update public.midnote_ai_requests
+     set status = 'released', charged = 0, settled_at = now()
+   where id = p_request;
+
+  return jsonb_build_object('ok', true, 'released', true);
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_reserve(p_user uuid, p_feature text, p_in_tokens integer, p_max_out integer DEFAULT NULL::integer, p_model text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  s          public.midnote_ai_settings%rowtype;
+  m          public.midnote_ai_models%rowtype;
+  pr         public.midnote_ai_providers%rowtype;
+  a          public.midnote_ai_accounts%rowtype;
+  pl         public.midnote_ai_pool%rowtype;
+  v_today    date := (now() at time zone 'utc')::date;
+  v_out      int;
+  v_hold     int;
+  v_grant    int;
+  v_balance  int;
+  v_used     int;
+  v_topup    timestamptz;
+  v_recent   int;
+  v_inflight int;
+  v_id       uuid;
+begin
+  if p_user is null then
+    raise exception 'user required' using errcode = '22023';
+  end if;
+  if p_feature is null or char_length(p_feature) not between 1 and 40 then
+    raise exception 'bad feature' using errcode = '22023';
+  end if;
+  if p_in_tokens is null or p_in_tokens < 1 then
+    raise exception 'bad token estimate' using errcode = '22023';
+  end if;
+
+  select * into s from public.midnote_ai_settings;
+  if not s.enabled then
+    return jsonb_build_object('ok', false, 'reason', 'disabled');
+  end if;
+
+  select * into m from public.midnote_ai_models
+   where enabled and ((p_model is not null and model = p_model) or (p_model is null and is_default))
+   limit 1;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'no-model');
+  end if;
+  select * into pr from public.midnote_ai_providers where provider = m.provider and enabled;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'provider-off');
+  end if;
+  if p_in_tokens > m.max_input_tokens then
+    return jsonb_build_object('ok', false, 'reason', 'too-long');
+  end if;
+
+  v_out  := least(greatest(coalesce(p_max_out, m.max_output), 1), m.max_output);
+  v_hold := public.midnote_ai_cost(p_in_tokens, v_out, m.in_rate, m.out_rate);
+
+  -- account (created on first use, with the signup grant unless today's grant budget is spent)
+  if not exists (select 1 from public.midnote_ai_accounts where user_id = p_user) then
+    select case when count(*) < s.new_grants_per_day then s.signup_grant else 0 end
+      into v_grant
+      from public.midnote_ai_accounts
+     where created_at >= (v_today::timestamp at time zone 'utc');
+    insert into public.midnote_ai_accounts (user_id, balance, granted_total, used_day, used_today, next_topup_at)
+    values (p_user, v_grant, v_grant, v_today, 0, now() + interval '30 days')
+    on conflict (user_id) do nothing;
+  end if;
+
+  select * into a from public.midnote_ai_accounts where user_id = p_user for update;
+  perform public.midnote_ai_expire_holds(p_user);
+  select * into a from public.midnote_ai_accounts where user_id = p_user;
+
+  v_balance := a.balance;
+  v_used    := case when a.used_day = v_today then a.used_today else 0 end;
+  v_topup   := a.next_topup_at;
+  if v_topup <= now() then
+    if s.monthly_floor > v_balance then
+      update public.midnote_ai_accounts
+         set granted_total = granted_total + (s.monthly_floor - v_balance)
+       where user_id = p_user;
+      v_balance := s.monthly_floor;
+    end if;
+    v_topup := now() + interval '30 days';
+  end if;
+  update public.midnote_ai_accounts
+     set balance = v_balance, used_day = v_today, used_today = v_used, next_topup_at = v_topup
+   where user_id = p_user;
+
+  select count(*) into v_inflight
+    from public.midnote_ai_requests where user_id = p_user and status = 'held';
+  if v_inflight >= s.user_max_inflight then
+    return jsonb_build_object('ok', false, 'reason', 'busy', 'balance', v_balance);
+  end if;
+
+  select count(*) into v_recent
+    from public.midnote_ai_requests where user_id = p_user and created_at > now() - interval '1 minute';
+  if v_recent >= s.user_per_minute then
+    return jsonb_build_object('ok', false, 'reason', 'rate-limited', 'balance', v_balance);
+  end if;
+
+  if v_balance < v_hold then
+    return jsonb_build_object('ok', false, 'reason', 'no-credits', 'balance', v_balance);
+  end if;
+  if v_used + v_hold > s.user_daily_cap then
+    return jsonb_build_object('ok', false, 'reason', 'daily-cap', 'balance', v_balance,
+                              'daily_left', greatest(0, s.user_daily_cap - v_used));
+  end if;
+
+  -- the shared pool: this single locked row is what keeps the WHOLE APP inside the free budget
+  insert into public.midnote_ai_pool (day, provider) values (v_today, m.provider) on conflict do nothing;
+  select * into pl from public.midnote_ai_pool where day = v_today and provider = m.provider for update;
+  if pl.exhausted or pl.reserved + pl.spent + v_hold > pr.daily_cap then
+    return jsonb_build_object('ok', false, 'reason', 'pool-exhausted', 'balance', v_balance);
+  end if;
+
+  v_id := gen_random_uuid();
+  insert into public.midnote_ai_requests (id, user_id, day, provider, model, feature, reserved, status)
+  values (v_id, p_user, v_today, m.provider, m.model, p_feature, v_hold, 'held');
+  update public.midnote_ai_accounts
+     set balance = balance - v_hold, used_today = used_today + v_hold
+   where user_id = p_user;
+  update public.midnote_ai_pool
+     set reserved = reserved + v_hold
+   where day = v_today and provider = m.provider;
+
+  if random() < 0.02 then
+    perform public.midnote_ai_prune();
+  end if;
+
+  return jsonb_build_object(
+    'ok', true, 'request_id', v_id, 'reserved', v_hold, 'max_out', v_out,
+    'model', m.model, 'provider', m.provider,
+    'balance', v_balance - v_hold,
+    'daily_left', greatest(0, s.user_daily_cap - (v_used + v_hold)));
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_settle(p_request uuid, p_in_tokens integer, p_out_tokens integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r         public.midnote_ai_requests%rowtype;
+  m         public.midnote_ai_models%rowtype;
+  v_known   boolean;
+  v_actual  int;
+  v_balance int;
+begin
+  select * into r from public.midnote_ai_requests where id = p_request for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'unknown-request');
+  end if;
+  if r.status <> 'held' then
+    return jsonb_build_object('ok', true, 'already', true, 'status', r.status, 'charged', coalesce(r.charged, 0));
+  end if;
+
+  select * into m from public.midnote_ai_models where model = r.model;
+  v_known := found
+         and p_in_tokens is not null and p_out_tokens is not null
+         and p_in_tokens >= 0 and p_out_tokens >= 0
+         and p_in_tokens + p_out_tokens > 0;
+  if v_known then
+    v_actual := public.midnote_ai_cost(p_in_tokens, p_out_tokens, m.in_rate, m.out_rate);
+  else
+    v_actual := r.reserved;
+  end if;
+
+  perform 1 from public.midnote_ai_accounts where user_id = r.user_id for update;
+  update public.midnote_ai_accounts
+     set balance = greatest(0, balance + r.reserved - v_actual),
+         used_today = case when used_day = r.day then greatest(0, used_today + v_actual - r.reserved) else used_today end
+   where user_id = r.user_id
+  returning balance into v_balance;
+
+  update public.midnote_ai_pool
+     set reserved = greatest(0, reserved - r.reserved), spent = spent + v_actual
+   where day = r.day and provider = r.provider;
+
+  update public.midnote_ai_requests
+     set status = 'done', charged = v_actual,
+         in_tokens = case when v_known then p_in_tokens end,
+         out_tokens = case when v_known then p_out_tokens end,
+         settled_at = now()
+   where id = p_request;
+
+  return jsonb_build_object('ok', true, 'charged', v_actual, 'balance', v_balance, 'exact', v_known);
+end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.midnote_ai_status(p_user uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  s        public.midnote_ai_settings%rowtype;
+  a        public.midnote_ai_accounts%rowtype;
+  m        public.midnote_ai_models%rowtype;
+  pr       public.midnote_ai_providers%rowtype;
+  pl       public.midnote_ai_pool%rowtype;
+  v_today  date := (now() at time zone 'utc')::date;
+  v_has    boolean;
+  v_grant  int;
+  v_open   boolean := false;
+begin
+  select * into s from public.midnote_ai_settings;
+  select * into a from public.midnote_ai_accounts where user_id = p_user;
+  v_has := found;
+  if not v_has then
+    select case when count(*) < s.new_grants_per_day then s.signup_grant else 0 end
+      into v_grant
+      from public.midnote_ai_accounts
+     where created_at >= (v_today::timestamp at time zone 'utc');
+  end if;
+
+  select * into m from public.midnote_ai_models where enabled and is_default limit 1;
+  if found then
+    select * into pr from public.midnote_ai_providers where provider = m.provider and enabled;
+    if found then
+      select * into pl from public.midnote_ai_pool where day = v_today and provider = m.provider;
+      v_open := s.enabled and (not found or (not pl.exhausted and pl.reserved + pl.spent < pr.daily_cap));
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'enabled', s.enabled,
+    'has_account', v_has,
+    'balance', case when v_has then a.balance else v_grant end,
+    'daily_cap', s.user_daily_cap,
+    'daily_left', greatest(0, s.user_daily_cap - case when v_has and a.used_day = v_today then a.used_today else 0 end),
+    'next_topup_at', case when v_has then a.next_topup_at end,
+    'pool_open', v_open);
+end
+$function$;

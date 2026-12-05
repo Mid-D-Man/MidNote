@@ -7010,7 +7010,16 @@ const SCENARIOS = [
     name: "premium — signed out: asked to sign in, no buy button",
     path: "/settings/premium",
     seed: folderSeed(3),
-    steps: [{ wait: 300 }, { expectText: "You're on the free plan" }, { expectSelector: '[aria-label="Sign in to get Premium"]' }, { expectNoSelector: '[aria-label="Get Premium"]' }],
+    steps: [
+      { wait: 300 },
+      { expectText: "You're on the free plan" },
+      { expectSelector: '[aria-label="Sign in to get Premium"]' },
+      { expectNoSelector: '[aria-label="Get Premium"]' },
+      // Round G3: the AI row of the table (free = the standard allowance, premium = 3x), built from LIMITS
+      { expectText: "AI credits" },
+      { expectText: "Standard" },
+      { expectText: "3× as many" },
+    ],
   },
   {
     name: "premium — usage: a full limit is shown as full (folders 5 of 5, pictures 10 of 10)",
