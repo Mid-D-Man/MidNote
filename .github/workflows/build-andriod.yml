@@ -11,11 +11,20 @@ name: Build Android APK (debug)
 # Settings -> Developer, and the log capture behind them). UNTICKED (the default) = a regular build: none of that code is in the app,
 # and a check after the build fails the run if any of it slipped in. TICKED = the build you test with. The code is never deleted
 # from the repo; the build just leaves it out (src/lib/build-info.ts, DEV_TOOLS).
+#
+# Test purchases (Round G2): the tick-box "test_payments" decides whether the Premium screen in this APK can switch the account to
+# Premium with NO payment. UNTICKED (the default) = a regular build: the Premium screen says "Not available yet" and the test code
+# is not in the app at all (the same check after the build proves it). TICKED = a build for trying Premium; it also needs the server's
+# own test switch on (supabase/midnote-010-test-purchases.sql), so a ticked build alone can't hand anything out.
 on:
   workflow_dispatch:
     inputs:
       dev_tools:
         description: "Include the developer tools (debug panel). Tick for a build you test with; leave unticked for a regular build"
+        type: boolean
+        default: false
+      test_payments:
+        description: "Let the Premium screen switch an account to Premium with NO payment (for testing). Leave unticked for a regular build"
         type: boolean
         default: false
 
@@ -467,6 +476,8 @@ jobs:
           VITE_BUILD_TIME: ${{ steps.buildtime.outputs.value }}
           # Round G1: "on" only when the dev_tools tick-box is ticked; anything else leaves the debug panel out of the app.
           VITE_DEV_TOOLS: ${{ inputs.dev_tools && 'on' || 'off' }}
+          # Round G2: "test" only when the test_payments tick-box is ticked; anything else leaves the no-payment purchase out of the app.
+          VITE_PAYMENTS: ${{ inputs.test_payments && 'test' || 'off' }}
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
           # Optional: set the secret EMAIL_FLOWS to "on" once the Supabase project can really send
@@ -482,15 +493,14 @@ jobs:
       # Round G1: proof of what the dev_tools tick-box did. The app's web files are in build/ (tauri's frontendDist) after the step
       # above. Unticked: this FAILS the run if any debug panel string is in them. Ticked: it fails if they are missing, so the check
       # can't pass by finding nothing anywhere.
-      - name: Check developer tools in the build
+      - name: Check developer tools and test purchases in the build
         run: |
-          if [ "${{ inputs.dev_tools }}" = "true" ]; then
-            echo "This is a DEVELOPER build: the debug panel is meant to be in it."
-            node scripts/check-dev-tools-leak.mjs on
-          else
-            echo "This is a REGULAR build: the debug panel must not be in it."
-            node scripts/check-dev-tools-leak.mjs off
-          fi
+          DEV=off
+          PAY=off
+          if [ "${{ inputs.dev_tools }}" = "true" ]; then DEV=on; fi
+          if [ "${{ inputs.test_payments }}" = "true" ]; then PAY=on; fi
+          echo "Developer tools: $DEV. Test purchases: $PAY. The build must match exactly."
+          node scripts/check-dev-tools-leak.mjs dev=$DEV payments=$PAY
 
       # Round B2: the deep-link plugin writes the midnote:// intent-filter into the generated
       # manifest while the Rust side compiles. If it didn't, Google sign-in could not return to
@@ -663,6 +673,6 @@ jobs:
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.dev_tools && 'MidNote-dev-tools-apk' || 'MidNote-debug-apk' }}
+          name: ${{ (inputs.dev_tools || inputs.test_payments) && 'MidNote-dev-tools-apk' || 'MidNote-debug-apk' }}
           path: signed-output/MidNote-signed.apk
           if-no-files-found: error
