@@ -55,8 +55,12 @@ jobs:
 
       # Round G1: this first build is a REGULAR one (no VITE_DEV_TOOLS): it must not contain the debug panel at all. The check
       # lists any debug panel string it finds in build/ and fails.
-      - name: Developer tools are absent from the regular build
-        run: node scripts/check-dev-tools-leak.mjs off
+      - name: Developer tools and test purchases are absent from the regular build
+        run: node scripts/check-dev-tools-leak.mjs dev=off payments=off
+
+      # Round G2: the Premium screen's cloud picture numbers must equal the server SQL's (supabase/midnote-010-test-purchases.sql)
+      - name: Plan limits agree between the app and the server SQL
+        run: node scripts/check-plan-limits.mjs
 
       # Actually boots that build/ output — home, note (new + existing),
       # todo (new + existing) — in a headless DOM and fails if any of them
@@ -69,17 +73,19 @@ jobs:
 
       # Round G1: the same again for the build you test with (VITE_DEV_TOOLS=on): the debug panel and Settings -> Developer must
       # be there and work. The smoke test reads the same variable so its scenarios expect the right thing for each build.
-      - name: Build (with developer tools)
+      - name: Build (with developer tools and test purchases)
         env:
           VITE_DEV_TOOLS: "on"
+          VITE_PAYMENTS: "test"
         run: npm run build
 
-      - name: Developer tools are present in the developer build
-        run: node scripts/check-dev-tools-leak.mjs on
+      - name: Developer tools and test purchases are present in the developer build
+        run: node scripts/check-dev-tools-leak.mjs dev=on payments=on
 
-      - name: Smoke test (with developer tools)
+      - name: Smoke test (with developer tools and test purchases)
         env:
           VITE_DEV_TOOLS: "on"
+          VITE_PAYMENTS: "test"
         run: npm run smoke
 
   backend:
