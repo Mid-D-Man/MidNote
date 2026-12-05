@@ -563,6 +563,17 @@ if (process.env.SMOKE_ONLINE) {
       if (spec.planStatus) return json(spec.planStatus, { code: spec.planStatus === 404 ? "42P01" : "XX000", message: "fake server trouble" });
       return json(200, spec.plan ? [{ plan: spec.plan }] : []);
     }
+    // Round G2: the test purchase. Like the real function: refused unless the server's test switch is on (spec.testPurchases = "on"),
+    // never changes an owner, and only "premium" / "free" are accepted. spec.testRpcStatus makes the function "missing" (404).
+    if (u.pathname === "/rest/v1/rpc/midnote_test_set_plan" && init.method === "POST") {
+      if (spec.testRpcStatus) return json(spec.testRpcStatus, { code: "PGRST202", message: "function not found" });
+      const want = JSON.parse(init.body || "{}").p_plan;
+      if (want !== "premium" && want !== "free") return json(200, { ok: false, error: "bad-plan" });
+      if (spec.testPurchases !== "on") return json(200, { ok: false, error: "test-mode-off" });
+      if (spec.plan === "owner") return json(200, { ok: false, error: "owner", plan: "owner" });
+      spec.plan = want === "premium" ? "premium" : null;
+      return json(200, { ok: true, plan: want });
+    }
     if (u.pathname === "/rest/v1/midnote_entries" && init.method === "GET") {
       if (spec.sync.status?.pull) return json(spec.sync.status.pull, { message: "fake server trouble" });
       let after = null;
@@ -1053,6 +1064,16 @@ if (STEPS.length > 0 && errors.length === 0) {
         errors.push(new Error(`${where}: "${needle}" is still in stored data.`));
         break;
       }
+    } else if (step.clickText) {
+      // Round G2: for a button with no aria-label whose words are its name ("Theme", "Icon"): the first button whose text starts with
+      // `clickText`. A plain .click(), like clickSelector.
+      const want = String(step.clickText);
+      const el = [...target.querySelectorAll("button, [role=button], a")].find((b) => (b.textContent ?? "").trim().startsWith(want));
+      if (!el) {
+        errors.push(new Error(`${where}: no button starting with the text "${want}" to click.`));
+        break;
+      }
+      el.click();
     } else if (step.clickSelector) {
       // Round 29: for elements with no aria-label of their own (Tiptap's
       // checklist checkbox is a bare <input type=checkbox>).
@@ -1085,7 +1106,7 @@ if (STEPS.length > 0 && errors.length === 0) {
           }
           picked.push(new File([new Uint8Array(await d.blob.arrayBuffer())], f.name ?? d.name));
         } else {
-          picked.push(new File([f.text], f.name));
+          picked.push(new File([f.text], f.name, f.type ? { type: f.type } : undefined)); // f.type: e.g. "image/png"
         }
       }
       if (picked.length !== specs.length) break;

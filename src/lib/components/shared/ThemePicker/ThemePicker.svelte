@@ -17,7 +17,8 @@
   import type { BuiltinImage } from "$lib/utils/builtinImages";
   import { isHexThemeName } from "$lib/utils/colorWheel";
   import { loadRecentColors, rememberColor } from "$lib/utils/themeColors";
-  import { customThemes, addCustomTheme, removeCustomTheme } from "$lib/stores/customThemes.svelte";
+  import { customThemes, removeCustomTheme } from "$lib/stores/customThemes.svelte";
+  import { addThemeWithinPlan } from "$lib/stores/pictureLimit.svelte";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { ThemeRef } from "$lib/types/entry";
@@ -90,7 +91,7 @@
     }
     uploading = true;
     try {
-      const theme = await addCustomTheme(file);
+      const theme = await addThemeWithinPlan(file);
       breadcrumb(`theme picker: uploaded custom theme "${theme.id}"`);
       onChange({ kind: "custom", name: null, customThemeId: theme.id });
       open = false;

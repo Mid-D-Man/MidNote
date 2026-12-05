@@ -13,7 +13,8 @@
 -->
 <script lang="ts">
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
-  import { customIcons, addCustomIcon } from "$lib/stores/customIcons.svelte";
+  import { customIcons } from "$lib/stores/customIcons.svelte";
+  import { addIconWithinPlan } from "$lib/stores/pictureLimit.svelte";
   import { BUILTIN_ICONS } from "$lib/utils/builtinImages";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
@@ -89,7 +90,7 @@
     }
     uploading = true;
     try {
-      const icon = await addCustomIcon(file);
+      const icon = await addIconWithinPlan(file);
       customIconId = icon.id;
       breadcrumb(`board node edit: uploaded image "${icon.id}"`);
     } catch (err) {

@@ -5,8 +5,9 @@
 // decisions from the freemium plan; change them HERE and nowhere else.
 //
 //   free     notes, todos and boards without limit; up to 5 folders; up to 20 tags (all lists together, built-in tags not counted);
-//            sync only when the person taps Sync now; one export format (plain text)
-//   premium  no folder or tag limit; automatic sync; every export format
+//            up to 10 pictures of their own (backgrounds and icons together); sync only when the person taps Sync now;
+//            one export format (plain text)
+//   premium  no folder or tag limit; 100 pictures; automatic sync; every export format
 //   owner    the developer's own account: everything premium has, without paying (set by hand in the database, never by the app)
 //
 // Always free, never gated: notes, todos and boards themselves, settings sync, backup and restore, the app lock, reading what is
@@ -24,6 +25,13 @@ export interface PlanLimits {
   folders: number;
   /** How many different tag names (notes, todos and boards together; built-in tags not counted). */
   tags: number;
+  /** Pictures the person added themselves, on this phone: backgrounds and icons together (the app's built-in ones don't count). */
+  pictures: number;
+  /**
+   * Pictures kept in the cloud. ENFORCED BY THE SERVER (midnote_push_media in supabase/midnote-010-test-purchases.sql); the numbers
+   * here are only shown on the Premium screen. scripts/check-plan-limits.mjs fails the build if they differ from the SQL.
+   */
+  cloudPictures: { items: number; bytes: number };
   /** May "Sync automatically" be on. Syncing by tapping Sync now is free for everyone. */
   autoSync: boolean;
   /** Export-as formats open to this plan. */
@@ -33,9 +41,9 @@ export interface PlanLimits {
 const ALL_EXPORT_FORMATS: readonly DocFormat[] = ["txt", "md", "docx", "pdf"];
 
 export const LIMITS: Readonly<Record<PlanId, PlanLimits>> = {
-  free: { folders: 5, tags: 20, autoSync: false, exportFormats: ["txt"] },
-  premium: { folders: UNLIMITED, tags: UNLIMITED, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
-  owner: { folders: UNLIMITED, tags: UNLIMITED, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
+  free: { folders: 5, tags: 20, pictures: 10, cloudPictures: { items: 10, bytes: 4194304 }, autoSync: false, exportFormats: ["txt"] },
+  premium: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
+  owner: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
 };
 
 /** What the server said, as a plan. Anything that is not exactly a known plan name is "free": a typo or a new name from a newer
@@ -52,7 +60,7 @@ export function planLabel(plan: PlanId): string {
   return plan === "owner" ? "Owner" : plan === "premium" ? "Premium" : "Free";
 }
 
-export type LimitKind = "folders" | "tags";
+export type LimitKind = "folders" | "tags" | "pictures";
 
 /** May one more `kind` be made when `count` exist? `limit` is what stopped it. */
 export function canAdd(plan: PlanId, kind: LimitKind, count: number): { ok: true } | { ok: false; limit: number } {
@@ -66,5 +74,46 @@ export function canExport(plan: PlanId, format: DocFormat): boolean {
 
 /** What to tell a person who hit a limit (short: the "why" lives in the terms and the privacy policy, not in the app). */
 export function limitMessage(kind: LimitKind, limit: number): string {
-  return kind === "folders" ? `The free plan has up to ${limit} folders.` : `The free plan has up to ${limit} tags.`;
+  return `The free plan has up to ${limit} ${kind}.`;
+}
+
+// ---------------------------------------------------------------------------------------------------- the Premium screen's table
+// Built from LIMITS, so what the screen promises can never drift from what the app enforces.
+
+const FORMAT_NAMES: Record<DocFormat, string> = { txt: "Plain text", md: "Markdown", docx: "Word", pdf: "PDF" };
+
+function count(n: number): string {
+  return n === UNLIMITED ? "No limit" : String(n);
+}
+
+function megabytes(bytes: number): string {
+  return `${Math.round(bytes / 1048576)} MB`;
+}
+
+export interface ComparisonRow {
+  label: string;
+  free: string;
+  premium: string;
+}
+
+export function comparisonRows(): ComparisonRow[] {
+  const f = LIMITS.free;
+  const p = LIMITS.premium;
+  return [
+    { label: "Notes, todos and boards", free: "No limit", premium: "No limit" },
+    { label: "Folders", free: count(f.folders), premium: count(p.folders) },
+    { label: "Tags", free: count(f.tags), premium: count(p.tags) },
+    { label: "Your own pictures", free: count(f.pictures), premium: count(p.pictures) },
+    { label: "Pictures in the cloud", free: `${f.cloudPictures.items} · ${megabytes(f.cloudPictures.bytes)}`, premium: `${p.cloudPictures.items} · ${megabytes(p.cloudPictures.bytes)}` },
+    { label: "Sync", free: "Sync now", premium: "Automatic" },
+    { label: "Export as", free: f.exportFormats.map((x) => FORMAT_NAMES[x]).join(", "), premium: p.exportFormats.map((x) => FORMAT_NAMES[x]).join(", ") },
+  ];
+}
+
+/** What is always free, whatever the plan (shown under the table). */
+export const ALWAYS_FREE = "Always free: your notes, settings sync, backup and restore, and the app lock.";
+
+/** "3 of 5", or just "3" when there is no limit. */
+export function usageText(used: number, limit: number): string {
+  return limit === UNLIMITED ? String(used) : `${used} of ${limit}`;
 }

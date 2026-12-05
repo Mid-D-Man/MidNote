@@ -9,6 +9,7 @@
 //     a minute) keeps the plan it had; signing in as someone else never inherits it
 //   - it is asked again at start, after signing in and when the app comes back to the front
 // A limit only stops a NEW thing being made. Writes state only from handlers and callbacks, never from an $effect.
+import { goto } from "$app/navigation";
 import { accountClient } from "$lib/stores/account.svelte";
 import { breadcrumb } from "$lib/debug/log.svelte";
 import { pushToast } from "$lib/stores/toast.svelte";
@@ -126,6 +127,16 @@ export function initPlan(): void {
   if (signedInId()) void refreshPlan();
 }
 
+/** A purchase just changed the plan (the server told us): use it now, and keep it for next time. The next refresh confirms it. */
+export function applyServerPlan(plan: PlanId): void {
+  planState.plan = plan;
+  const id = signedInId();
+  writeCache(id ? { userId: id, plan } : null);
+}
+
+/** The button on a limit message: "See Premium" opens the Premium screen. */
+export const seePremium = { label: "See Premium", run: () => void goto("/settings/premium") };
+
 // ---------------------------------------------------------------------------------------------------- what the plan is, for the screens
 
 export function currentPlan(): PlanId {
@@ -177,8 +188,14 @@ export function allowNewTag(tag: string): boolean {
   if (known.notes.includes(tag) || known.todos.includes(tag) || known.boards.includes(tag)) return true;
   const r = canAdd(planState.plan, "tags", countTags());
   if (r.ok) return true;
-  pushToast({ title: "Tag limit reached", description: refuse("tags", r.limit).message });
+  pushToast({ title: "Tag limit reached", description: refuse("tags", r.limit).message, action: seePremium, durationMs: 6000 });
   return false;
+}
+
+/** May one more picture be added when `count` are there? On no, `message` says why. */
+export function checkNewPictureCount(count: number): { ok: true } | { ok: false; message: string } {
+  const r = canAdd(planState.plan, "pictures", count);
+  return r.ok ? { ok: true } : refuse("pictures", r.limit);
 }
 
 /** May "Sync automatically" be on for this plan? (Sync now is free for everyone.) */
@@ -188,7 +205,7 @@ export function autoSyncAllowed(): boolean {
 
 /** Said when someone tries to switch automatic sync on without the plan for it. */
 export function explainAutoSync(): void {
-  pushToast({ title: "Automatic sync is a premium feature", description: "Sync now works on the free plan." });
+  pushToast({ title: "Automatic sync is a premium feature", description: "Sync now works on the free plan.", action: seePremium, durationMs: 6000 });
 }
 
 export function exportAllowed(format: DocFormat): boolean {

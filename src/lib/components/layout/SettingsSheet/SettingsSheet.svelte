@@ -5,6 +5,7 @@
   // Round AP — the panel also holds the everyday choices, each the SAME setting as its Advanced page: note font and text size,
   // read aloud speed and voice (Android only), and the locked-notes rows (phone unlock where the phone has it, how long before the
   // password is asked again, the app password).
+  import { currentPlanLabel } from "$lib/stores/plan.svelte";
   import { goto } from "$app/navigation";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import Switch from "$lib/components/ui/Switch/Switch.svelte";
@@ -35,6 +36,12 @@
   function themeBack() {
     themeSheetOpen = false;
     open = true;
+  }
+
+  function handleOpenPremium() {
+    breadcrumb("settings: premium tapped");
+    open = false;
+    void goto("/settings/premium");
   }
 
   function handleOpenAdvanced() {
@@ -77,6 +84,7 @@
     <PhoneUnlockRow />
     <AutoLockRow stacked />
     <AppPasswordRow />
+    <SettingsRow label="Premium" desc={`${currentPlanLabel()} plan. See what each plan has.`} chevron aria-label="Open Premium" onclick={handleOpenPremium} />
     <SettingsRow
       label="Advanced settings"
       desc="Fonts, read aloud, app password and more."

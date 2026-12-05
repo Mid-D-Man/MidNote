@@ -26,6 +26,7 @@
   import ReadAloudPanel from "$lib/components/settings/ReadAloudPanel.svelte";
   import BackupPanel from "$lib/components/settings/BackupPanel.svelte";
   import AccountPanel from "$lib/components/settings/AccountPanel.svelte";
+  import PremiumPanel from "$lib/components/settings/PremiumPanel.svelte";
   import AiPanel from "$lib/components/settings/AiPanel.svelte";
   import TagsPanel from "$lib/components/settings/TagsPanel.svelte";
   import ActionOrderPanel from "$lib/components/settings/ActionOrderPanel.svelte";
@@ -109,6 +110,8 @@
       <TrashSheet bind:open={trashOpen} onBack={() => (trashOpen = false)} />
     {:else if section.slug === "backup"}
       <BackupPanel />
+    {:else if section.slug === "premium"}
+      <PremiumPanel />
     {:else if section.slug === "account"}
       <AccountPanel />
     {:else if section.slug === "ai"}

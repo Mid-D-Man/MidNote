@@ -21,6 +21,7 @@ export type SettingsSection = {
 };
 
 const ALL_SECTIONS: SettingsSection[] = [
+  { slug: "premium", title: "Premium", desc: "Your plan, what each plan has, and what you've used.", parent: "/settings", main: true },
   { slug: "appearance", title: "Appearance", desc: "Theme, fonts and note lines.", parent: "/settings", main: true },
   { slug: "actions", title: "Actions", desc: "Which actions show in a note, todo or board, and their order.", parent: "/settings", main: true },
   { slug: "read-aloud", title: "Read aloud", desc: "Voice, speed and pitch.", parent: "/settings", main: true },

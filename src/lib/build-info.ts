@@ -16,3 +16,11 @@ export const BUILD_TIME: string = import.meta.env.VITE_BUILD_TIME || "unbuilt";
 //     ci-baby.yml sets it for the smoke build. Anything else (unset, "off", "true", a typo) is OFF, so a typo can never switch it on.
 // Kept as ONE plain comparison on purpose: the bundler can only drop the unreachable code when it can see the answer at build time.
 export const DEV_TOOLS: boolean = import.meta.env.DEV || import.meta.env.VITE_DEV_TOOLS === "on";
+
+// Test purchases switch (Round G2). ON means this build's Premium screen can "buy" Premium with NO payment (the test provider in
+// utils/purchase.ts, backed by midnote_test_set_plan on the server, which has its own off switch). OFF (the default for a build that
+// is not asked for it) has no way to buy at all, and the test code is left out of the build.
+//   - `vite dev`: always ON.
+//   - a built app: ON only when VITE_PAYMENTS is exactly "test" (build-andriod.yml's "test_payments" tick-box; ci-baby.yml for smoke).
+// One plain comparison, so the bundler can see the answer at build time and drop what is unreachable (checked by scripts/check-dev-tools-leak.mjs).
+export const PAYMENTS_TEST: boolean = import.meta.env.DEV || import.meta.env.VITE_PAYMENTS === "test";

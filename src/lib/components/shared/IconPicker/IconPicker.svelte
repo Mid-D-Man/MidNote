@@ -8,7 +8,8 @@
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import { ICON_PRESETS } from "$lib/utils/themePalette";
   import { BUILTIN_ICONS } from "$lib/utils/builtinImages";
-  import { customIcons, addCustomIcon, removeCustomIcon } from "$lib/stores/customIcons.svelte";
+  import { customIcons, removeCustomIcon } from "$lib/stores/customIcons.svelte";
+  import { addIconWithinPlan } from "$lib/stores/pictureLimit.svelte";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { IconRef } from "$lib/types/entry";
@@ -49,7 +50,7 @@
     }
     uploading = true;
     try {
-      const icon = await addCustomIcon(file);
+      const icon = await addIconWithinPlan(file);
       breadcrumb(`icon picker: uploaded custom icon "${icon.id}"`);
       onChange({ kind: "custom", customIconId: icon.id });
       open = false;

@@ -37,6 +37,9 @@ if (!existsSync(BUILD_DIR)) {
 //   npm run build && npm run smoke                                  the regular build (no developer tools)
 //   VITE_DEV_TOOLS=on npm run build && VITE_DEV_TOOLS=on npm run smoke
 const DEV_TOOLS = process.env.VITE_DEV_TOOLS === "on";
+// Round G2: whether build/ was made with test purchases (VITE_PAYMENTS=test, see src/lib/build-info.ts): the Premium screen can switch an
+// account to Premium with no payment. Same rule as DEV_TOOLS: run the smoke with the value the build was made with.
+const PAYMENTS_TEST = process.env.VITE_PAYMENTS === "test";
 const DEVELOPER_ROW = DEV_TOOLS ? { expectSelector: '[aria-label="Open Developer settings"]' } : { expectNoSelector: '[aria-label="Open Developer settings"]' };
 
 const now = new Date().toISOString();
@@ -285,6 +288,10 @@ const syncOnline = (sync, plan = "premium") => ({ users: [SEED_USER], validAcces
 const FREE_PHONE = { storage: { "midnote:session": SESSION_VALID }, online: syncOnline({ rows: [] }, null) };
 const PREMIUM_PHONE = { storage: SYNC_STORAGE_MANUAL, online: syncOnline({ rows: [] }) };
 // ...an owner phone (the developer's own account: no payment, everything premium has), signed in with nothing kept from before
+// a signed-in free phone on a server whose test-purchase switch is ON (and one where it is off)
+const TEST_FREE = { storage: { "midnote:session": SESSION_VALID }, online: { ...syncOnline({ rows: [] }, null), testPurchases: "on" } };
+const TEST_PREMIUM = { storage: { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("premium") }, online: { ...syncOnline({ rows: [] }, "premium"), testPurchases: "on" } };
+const picturesSeed = (n) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `th-plan-${i + 1}`, data: "data:image/jpeg;base64,AAAA", width: 720, height: 400, createdAt: `2026-11-01T10:00:${String(i).padStart(2, "0")}.000Z`, textColor: "#ffffff" })));
 const OWNER_PHONE = { storage: { "midnote:session": SESSION_VALID }, online: syncOnline({ rows: [] }, "owner") };
 const folderSeed = (n) => Array.from({ length: n }, (_, i) => smokeFolder(`f-plan-${i + 1}`, `Folder ${i + 1}`));
 const NEW_FOLDER = (name) => [{ click: "Add to this folder" }, { click: "New folder here" }, { type: { label: "New folder name", value: name } }, { click: "Create folder" }];
@@ -6909,6 +6916,151 @@ const SCENARIOS = [
       { click: "Export as Plain text" },
       { wait: 500 },
       { expectDownload: { ext: ".txt", minBytes: 5 } },
+    ],
+  },
+  // ---- Round G2: the Premium screen. Test purchases (no payment) exist only in a build made with VITE_PAYMENTS=test; a regular build says
+  // "Not available yet" and has none of that code. The server decides too: its own test switch must be on.
+  ...(PAYMENTS_TEST
+    ? [
+        {
+          name: "premium — free account: usage, the table, then Get Premium (no payment) -> Premium",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          ...TEST_FREE,
+          steps: [
+            { wait: 600 },
+            { expectText: "You're on the free plan" },
+            { expectText: "Test mode: no payment is taken." },
+            { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3 of 5" } },
+            { expectText: "Pictures in the cloud" },
+            { expectText: "10 · 4 MB" },
+            { expectText: "100 · 16 MB" },
+            { expectText: "Always free:" },
+            { click: "Get Premium" },
+            { expectText: "Premium is switched on for this account." },
+            { clickSelector: ".confirm" },
+            { wait: 800 },
+            { expectText: "Every limit below is lifted." },
+            { expectSelector: '[aria-label="Switch back to Free"]' },
+            { expectNoSelector: '[aria-label="Get Premium"]' },
+            { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3" } },
+            { expectStored: '"plan":"premium"' },
+            { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_test_set_plan", count: 1 } },
+          ],
+        },
+        {
+          name: "premium — Switch back to Free asks first, then the free plan and its limits are back",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          ...TEST_PREMIUM,
+          steps: [
+            { wait: 600 },
+            { expectText: "Every limit below is lifted." },
+            { click: "Switch back to Free" },
+            { expectText: "The free limits apply to new folders, tags and pictures." },
+            { clickSelector: ".confirm" },
+            { wait: 800 },
+            { expectText: "You're on the free plan" },
+            { expectSelector: '[aria-label="Get Premium"]' },
+            { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3 of 5" } },
+            { expectNotStored: '"plan":"premium"' },
+          ],
+        },
+        {
+          name: "premium — the server's test switch is off: told so, still free, nothing changed",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          storage: TEST_FREE.storage,
+          online: { ...TEST_FREE.online, testPurchases: "off" },
+          steps: [{ wait: 600 }, { click: "Get Premium" }, { clickSelector: ".confirm" }, { wait: 600 }, { expectText: "Test purchases are switched off." }, { expectText: "You're on the free plan" }, { expectNotStored: '"plan":"premium"' }],
+        },
+        {
+          name: "premium — the purchase function missing on the server: told it isn't available, never a crash",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          storage: TEST_FREE.storage,
+          online: { ...TEST_FREE.online, testRpcStatus: 404 },
+          steps: [{ wait: 600 }, { click: "Get Premium" }, { clickSelector: ".confirm" }, { wait: 600 }, { expectText: "Premium isn't available yet." }, { expectText: "You're on the free plan" }],
+        },
+        {
+          name: "premium — the owner account: no buy and no switch-back buttons, ever",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          storage: OWNER_PHONE.storage,
+          online: { ...OWNER_PHONE.online, testPurchases: "on" },
+          steps: [{ wait: 600 }, { expectText: "Owner account" }, { expectText: "Everything is on. Nothing to buy." }, { expectNoSelector: '[aria-label="Get Premium"]' }, { expectNoSelector: '[aria-label="Switch back to Free"]' }],
+        },
+      ]
+    : [
+        {
+          name: "premium — a build without test purchases: Not available yet, and nothing of the test purchase is in it",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          ...FREE_PHONE,
+          steps: [
+            { wait: 600 },
+            { expectText: "You're on the free plan" },
+            { expectSelector: '[aria-label="Get Premium"][disabled]' },
+            { expectText: "Not available yet" },
+            { expectNoText: "Test mode" },
+          ],
+        },
+      ]),
+  {
+    name: "premium — signed out: asked to sign in, no buy button",
+    path: "/settings/premium",
+    seed: folderSeed(3),
+    steps: [{ wait: 300 }, { expectText: "You're on the free plan" }, { expectSelector: '[aria-label="Sign in to get Premium"]' }, { expectNoSelector: '[aria-label="Get Premium"]' }],
+  },
+  {
+    name: "premium — usage: a full limit is shown as full (folders 5 of 5, pictures 10 of 10)",
+    path: "/settings/premium",
+    seed: folderSeed(5),
+    storage: { "midnote:custom-themes": picturesSeed(10) },
+    steps: [
+      { wait: 600 },
+      { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "5 of 5" } },
+      { expectSelector: '[data-usage="folders"] [role="progressbar"][aria-valuenow="5"][aria-valuemax="5"]' },
+      { expectSelectorText: { selector: '[data-usage="pictures"] .meter-value', text: "10 of 10" } },
+      { expectSelectorText: { selector: '[data-usage="tags"] .meter-value', text: "0 of 20" } },
+    ],
+  },
+  {
+    name: "premium — reachable from the Settings panel",
+    path: "/",
+    seed: SEED_ENTRIES,
+    steps: [{ click: "Open menu" }, { click: "Open settings" }, { wait: 300 }, { click: "Open Premium" }, { wait: 500 }, { expectText: "What each plan has" }, { expectText: "You're on the free plan" }],
+  },
+  {
+    name: "premium — a limit message has See Premium, and it opens the screen",
+    path: "/settings/tags",
+    seed: [smokeFolder("f-x", "X")],
+    storage: { "midnote:known-tags": TAGS_20 },
+    steps: [
+      { wait: 400 },
+      { type: { label: "New shared tag", value: "Overflow" } },
+      { click: "Add shared tag" },
+      { expectText: "Tag limit reached" },
+      { click: "See Premium" },
+      { wait: 600 },
+      { expectText: "What each plan has" },
+    ],
+  },
+  {
+    name: "plan — free: a new picture is refused at 10, with the reason",
+    path: `/note/${NOTE_ID}`,
+    seed: SEED_ENTRIES,
+    storage: { "midnote:custom-themes": picturesSeed(10) },
+    steps: [
+      { wait: 400 },
+      { click: "More" },
+      { clickText: "Theme" },
+      { wait: 300 },
+      { clickText: "Icon" },
+      { wait: 300 },
+      { chooseFile: { selector: 'input[type="file"]', files: [{ name: "badge.png", text: "not-really-a-png", type: "image/png" }] } },
+      { wait: 400 },
+      { expectText: "The free plan has up to 10 pictures." },
     ],
   },
   // Round G1: tapping a folder that holds a subfolder opened the subfolder too. A tap acts on pointerup; the list re-draws at once with

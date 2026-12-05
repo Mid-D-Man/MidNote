@@ -15,7 +15,7 @@
   import { downloadFiles } from "$lib/utils/selectionActions";
   import { buildEntryDocument, DOC_FORMATS, type DocFormat } from "$lib/utils/export";
   import { pushToast } from "$lib/stores/toast.svelte";
-  import { exportAllowed } from "$lib/stores/plan.svelte";
+  import { exportAllowed, seePremium } from "$lib/stores/plan.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { Entry } from "$lib/types/entry";
 
@@ -28,7 +28,7 @@
     // Round G1: the free plan exports plain text; the other formats are premium. Said, not hidden: the rows stay and say so.
     if (!exportAllowed(format)) {
       const label = DOC_FORMATS.find((f) => f.id === format)?.label ?? "That format";
-      pushToast({ title: `${label} is a premium format`, description: "Plain text export is free." });
+      pushToast({ title: `${label} is a premium format`, description: "Plain text export is free.", action: seePremium, durationMs: 6000 });
       return;
     }
     busy = format;
