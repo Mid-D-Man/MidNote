@@ -594,6 +594,14 @@ jobs:
             echo "::warning::No compiled ProcessTextReadActivity class was found in the build output."
           fi
 
+      # Round G4: Google sign-in used to end with an "Open with: MidNote / Read aloud / Make a note" chooser. The deep-link plugin's
+      # build script writes the midnote:// intent-filters before EVERY "</activity>" line of the manifest, so the two text-selection
+      # activities (which had children) got them too. install.py now writes those two as childless <activity> + <activity-alias>.
+      # This step proves it on the manifest that was just built, and FAILS the build if any component other than MainActivity can
+      # answer a midnote:// link: a chooser on the phone is worth a red build here.
+      - name: Check the deep link goes to MainActivity only
+        run: python3 src-tauri/android-text-actions/check_deeplink.py
+
       - name: List built APKs
         run: find src-tauri/gen/android/app/build/outputs -name "*.apk" -exec ls -la {} \;
 
