@@ -102,13 +102,20 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("package com.midmanstudio.midnote", kt)
         acts = self.activities(main)
         self.assertEqual(sorted(acts), [".MainActivity", ".ProcessTextNoteActivity", ".ProcessTextReadActivity"])
-        for name, label in ((".ProcessTextReadActivity", "MidNote: Read aloud"), (".ProcessTextNoteActivity", "MidNote: Make a note")):
+        aliases = {a.get(A + "name"): a for a in ET.parse(os.path.join(main, "AndroidManifest.xml")).getroot().find("application").findall("activity-alias")}
+        self.assertEqual(sorted(aliases), [".ProcessTextNoteAlias", ".ProcessTextReadAlias"])
+        for name, alias, label in ((".ProcessTextReadActivity", ".ProcessTextReadAlias", "MidNote: Read aloud"), (".ProcessTextNoteActivity", ".ProcessTextNoteAlias", "MidNote: Make a note")):
             a = acts[name]
             self.assertEqual(a.get(A + "label"), label)
-            self.assertEqual(a.get(A + "exported"), "true")
+            self.assertEqual(a.get(A + "exported"), "false")  # only the alias is reachable from outside
             self.assertEqual(a.get(A + "theme"), "@android:style/Theme.Translucent.NoTitleBar")
             self.assertEqual(a.get(A + "excludeFromRecents"), "true")
-            f = a.findall("intent-filter")
+            self.assertEqual(len(list(a)), 0)  # no children: that is what keeps the deep-link plugin's filters out (test_deeplink.py)
+            e = aliases[alias]
+            self.assertEqual(e.get(A + "targetActivity"), name)
+            self.assertEqual(e.get(A + "label"), label)
+            self.assertEqual(e.get(A + "exported"), "true")
+            f = e.findall("intent-filter")
             self.assertEqual(len(f), 1)
             self.assertEqual([x.get(A + "name") for x in f[0].findall("action")], ["android.intent.action.PROCESS_TEXT"])
             self.assertEqual([x.get(A + "name") for x in f[0].findall("category")], ["android.intent.category.DEFAULT"])
@@ -143,7 +150,8 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(run_installer(self.gen).returncode, 0)
         names = [a.get(A + "name") for a in ET.parse(os.path.join(main, "AndroidManifest.xml")).getroot().find("application").findall("activity")]
         self.assertEqual(names.count(".ProcessTextReadActivity"), 1)
-        self.assertEqual(self.activities(main)[".ProcessTextReadActivity"].get(A + "exported"), "true")
+        self.assertEqual(self.activities(main)[".ProcessTextReadActivity"].get(A + "exported"), "false")
+        self.assertEqual(len(ET.parse(os.path.join(main, "AndroidManifest.xml")).getroot().find("application").findall("activity-alias")), 2)
 
     def test_two_main_activities_stops_and_changes_nothing(self):
         main, _ = make_project(self.gen, extra_main=True)

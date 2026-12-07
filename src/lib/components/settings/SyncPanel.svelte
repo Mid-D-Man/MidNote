@@ -16,6 +16,7 @@
   import { mediaSyncPrefs, setMediaSync } from "$lib/stores/mediaSync.svelte";
   import { formatWhen } from "$lib/online/syncMessages";
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
 
   onMount(() => {
     refreshWaiting();
@@ -67,6 +68,7 @@
   {#if syncStatus.settingsNote}
     <p class="fine" role="status">{syncStatus.settingsNote}</p>
   {/if}
+  <SettingsRow label="Cloud usage" desc="How much of your cloud space is used." chevron aria-label="Open cloud usage" onclick={() => void goto("/settings/premium")} />
   <div class="actions">
     <Button variant="outline" onclick={() => void syncNow({ toast: true })} disabled={syncStatus.running} aria-label="Sync now">{syncStatus.running ? "Syncing…" : "Sync now"}</Button>
     <Button variant="outline" onclick={() => void restoreFromCloud()} disabled={syncStatus.running} aria-label="Restore from cloud">Restore from cloud</Button>

@@ -25,7 +25,7 @@ import { onSettingsApplied, settingsNote, settingsSyncPrefs, syncSettings } from
 import { beginGlobalBusy, endGlobalBusy, setGlobalBusyLabel, setGlobalBusyProgress } from "$lib/stores/globalBusy.svelte";
 import { stampSetting } from "$lib/utils/settingsStamps";
 import { onSettingChanged } from "$lib/utils/settingsChanged";
-import { autoSyncAllowed, explainAutoSync, refreshPlan } from "$lib/stores/plan.svelte";
+import { autoSyncAllowed, explainAutoSync, planState, refreshPlan, seePremium } from "$lib/stores/plan.svelte";
 import { syncMedia } from "$lib/stores/mediaSync.svelte";
 import { describeMedia } from "$lib/utils/mediaSync";
 import { describeResult, describeRestore } from "$lib/online/syncMessages";
@@ -451,7 +451,9 @@ export function syncNow(opts: SyncNowOptions = {}): Promise<SyncOutcome> {
       breadcrumb(`sync: failed (${kind}) next try in ${Math.round((nextAutoAt - Date.now()) / 1000)}s`);
     }
     refreshWaiting();
-    if (toastWhenDone) pushToast({ title: d.title, description: d.description });
+    // Round G4: a free account whose cloud is full is shown where more room is
+    const cloudFull = result.quota || (result.status === "failed" && result.error?.kind === "quota");
+    if (toastWhenDone) pushToast({ title: d.title, description: d.description, ...(cloudFull && planState.plan === "free" ? { action: seePremium, durationMs: 6000 } : {}) });
     breadcrumb(`sync: ${result.status} sent ${result.pushed}+${result.pushedPurges} got ${result.pulled}+${result.removed}`);
     return { status: result.status, result };
   })().finally(() => {

@@ -6,8 +6,8 @@
 //
 //   free     notes, todos and boards without limit; up to 5 folders; up to 20 tags (all lists together, built-in tags not counted);
 //            up to 10 pictures of their own (backgrounds and icons together); sync only when the person taps Sync now;
-//            one export format (plain text); the standard AI credit allowance
-//   premium  no folder or tag limit; 100 pictures; automatic sync; every export format; 3x the AI credit allowance (the daily cap and
+//            one export format (plain text); the standard AI credit allowance; 500 items / 10 MB kept in the cloud
+//   premium  no folder or tag limit; 100 pictures; automatic sync; every export format; 5000 items / 100 MB in the cloud; 3x the AI credit allowance (the daily cap and
 //            the monthly floor, per person: the shared daily pool every AI request also has to fit in is the same for everybody)
 //   owner    the developer's own account: everything premium has, without paying (set by hand in the database, never by the app)
 //
@@ -34,6 +34,13 @@ export interface PlanLimits {
    */
   cloudPictures: { items: number; bytes: number };
   /**
+   * What the cloud copy of notes, todos and boards may hold: items that are not deleted, and the space their content takes. Only
+   * the CLOUD copy is limited: on the phone they are unlimited. ENFORCED BY THE SERVER (midnote_cloud_limits in
+   * supabase/midnote-012-cloud-limits.sql, read by midnote_push_entries); the numbers here are what the Premium screen shows and
+   * scripts/check-plan-limits.mjs fails the build if they differ from the SQL. A limit only stops the cloud copy from GROWING.
+   */
+  cloudEntries: { items: number; bytes: number };
+  /**
    * How many times the standard AI daily cap and monthly credit floor this plan gets, per person. ENFORCED BY THE SERVER
    * (midnote_ai_plan_limits in supabase/midnote-011-ai-plans.sql, read by midnote_ai_reserve); the number here is only shown on the
    * Premium screen. scripts/check-plan-limits.mjs fails the build if it differs from the SQL. Free is always 1.
@@ -48,9 +55,9 @@ export interface PlanLimits {
 const ALL_EXPORT_FORMATS: readonly DocFormat[] = ["txt", "md", "docx", "pdf"];
 
 export const LIMITS: Readonly<Record<PlanId, PlanLimits>> = {
-  free: { folders: 5, tags: 20, pictures: 10, cloudPictures: { items: 10, bytes: 4194304 }, aiCredits: 1, autoSync: false, exportFormats: ["txt"] },
-  premium: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, aiCredits: 3, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
-  owner: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, aiCredits: 3, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
+  free: { folders: 5, tags: 20, pictures: 10, cloudPictures: { items: 10, bytes: 4194304 }, cloudEntries: { items: 500, bytes: 10485760 }, aiCredits: 1, autoSync: false, exportFormats: ["txt"] },
+  premium: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, cloudEntries: { items: 5000, bytes: 104857600 }, aiCredits: 3, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
+  owner: { folders: UNLIMITED, tags: UNLIMITED, pictures: 100, cloudPictures: { items: 100, bytes: 16777216 }, cloudEntries: { items: 5000, bytes: 104857600 }, aiCredits: 3, autoSync: true, exportFormats: ALL_EXPORT_FORMATS },
 };
 
 /** What the server said, as a plan. Anything that is not exactly a known plan name is "free": a typo or a new name from a newer
@@ -97,6 +104,20 @@ function megabytes(bytes: number): string {
   return `${Math.round(bytes / 1048576)} MB`;
 }
 
+/** An amount of space for a person: "107 KB", "1.4 MB", "10 MB". */
+export function spaceText(bytes: number): string {
+  const n = Math.max(0, Math.round(bytes));
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${Math.round(n / 1024)} KB`;
+  const mb = n / 1048576;
+  return `${mb < 10 ? Math.round(mb * 10) / 10 : Math.round(mb)} MB`;
+}
+
+/** "1.4 MB of 10 MB". */
+export function spaceUsageText(used: number, limit: number): string {
+  return `${spaceText(used)} of ${spaceText(limit)}`;
+}
+
 function aiCreditsText(times: number): string {
   return times <= 1 ? "Standard" : `${times}× as many`;
 }
@@ -115,6 +136,8 @@ export function comparisonRows(): ComparisonRow[] {
     { label: "Folders", free: count(f.folders), premium: count(p.folders) },
     { label: "Tags", free: count(f.tags), premium: count(p.tags) },
     { label: "Your own pictures", free: count(f.pictures), premium: count(p.pictures) },
+    { label: "Items in the cloud", free: count(f.cloudEntries.items), premium: count(p.cloudEntries.items) },
+    { label: "Cloud space", free: megabytes(f.cloudEntries.bytes), premium: megabytes(p.cloudEntries.bytes) },
     { label: "Pictures in the cloud", free: `${f.cloudPictures.items} · ${megabytes(f.cloudPictures.bytes)}`, premium: `${p.cloudPictures.items} · ${megabytes(p.cloudPictures.bytes)}` },
     { label: "AI credits", free: aiCreditsText(f.aiCredits), premium: aiCreditsText(p.aiCredits) },
     { label: "Sync", free: "Sync now", premium: "Automatic" },

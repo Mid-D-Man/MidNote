@@ -7,8 +7,13 @@ Android project (src-tauri/gen/android, which is not committed: `tauri android i
 What it does, in order:
   1. finds MainActivity.kt and reads its package (the new classes must live in the same package);
   2. copies kotlin/ProcessTextActivities.kt next to it, with the package line rewritten to match;
-  3. adds two <activity> entries to AndroidManifest.xml, each with an intent-filter for android.intent.action.PROCESS_TEXT
-     (mime type text/plain), which is what makes Android list them in the selection menu;
+  3. adds to AndroidManifest.xml, for each of the two actions, a CHILDLESS <activity> (no intent-filter inside it) and an
+     <activity-alias> that points at it and carries the intent-filter for android.intent.action.PROCESS_TEXT (mime type text/plain),
+     which is what makes Android list them in the selection menu. Why the split: the deep-link plugin's build script writes
+     MidNote's midnote:// intent-filters (the Google sign-in return) before EVERY line of the manifest that contains "</activity>"
+     (tauri-utils insert_into_xml), so an <activity> with children would get them too, and Android then asks "Open with: MidNote /
+     Read aloud / Make a note" after sign-in. An <activity ... /> has no such line and an <activity-alias> ends with
+     "</activity-alias>", so only MainActivity is reached. check_deeplink.py proves it on the built manifest in CI;
   4. checks its own work. Any problem stops it with a message that says what is wrong, and every file it had changed is put
      back, so the app still builds, without the menu entries.
 MainActivity.kt is NOT changed: the selection reaches the app as a midnote:// link, through the deep-link plugin that is already
@@ -37,6 +42,7 @@ ACTIVITIES = [
     (".ProcessTextReadActivity", "MidNote: Read aloud"),
     (".ProcessTextNoteActivity", "MidNote: Make a note"),
 ]
+ALIAS_SUFFIX = "Alias"  # .ProcessTextReadActivity -> .ProcessTextReadAlias
 ACTION = "android.intent.action.PROCESS_TEXT"
 CATEGORY = "android.intent.category.DEFAULT"
 MIME = "text/plain"
@@ -117,6 +123,10 @@ def verify_kotlin(path, package):
         fail("%s has unbalanced braces" % KOTLIN_FILE)
 
 
+def alias_name(name):
+    return name[: -len("Activity")] + ALIAS_SUFFIX if name.endswith("Activity") else name + ALIAS_SUFFIX
+
+
 def patch_manifest(manifest_path):
     remember(manifest_path)
     tree = ET.parse(manifest_path)
@@ -125,17 +135,29 @@ def patch_manifest(manifest_path):
     if app is None:
         fail("AndroidManifest.xml has no <application>")
     for name, label in ACTIVITIES:
+        alias = alias_name(name)
         for old in app.findall("activity"):
             if old.get(A + "name") == name:
                 app.remove(old)  # replaced below, so running twice gives the same file
+        for old in app.findall("activity-alias"):
+            if old.get(A + "name") == alias:
+                app.remove(old)
+        # the activity itself: NO children (see the docstring: a "</activity>" line would get the deep-link filters). It is not
+        # exported; only the alias below is reachable from outside.
         activity = ET.SubElement(app, "activity")
         activity.set(A + "name", name)
         activity.set(A + "label", label)
-        activity.set(A + "exported", "true")  # the system's selection menu starts it, so it must be reachable from outside
+        activity.set(A + "exported", "false")
         activity.set(A + "theme", THEME)
         activity.set(A + "excludeFromRecents", "true")
         activity.set(A + "taskAffinity", "")  # opens over the app the text was selected in, not inside MidNote's own task
-        intent_filter = ET.SubElement(activity, "intent-filter")
+        # the alias comes AFTER the activity it targets (Android requires that order) and holds the filter the selection menu reads
+        entry = ET.SubElement(app, "activity-alias")
+        entry.set(A + "name", alias)
+        entry.set(A + "targetActivity", name)
+        entry.set(A + "label", label)
+        entry.set(A + "exported", "true")  # the system's selection menu starts it, so it must be reachable from outside
+        intent_filter = ET.SubElement(entry, "intent-filter")
         ET.SubElement(intent_filter, "action").set(A + "name", ACTION)
         ET.SubElement(intent_filter, "category").set(A + "name", CATEGORY)
         ET.SubElement(intent_filter, "data").set(A + "mimeType", MIME)
@@ -146,28 +168,42 @@ def patch_manifest(manifest_path):
 def verify_manifest(manifest_path):
     root = ET.parse(manifest_path).getroot()
     app = root.find("application")
+    order = [(e.tag, e.get(A + "name")) for e in app if e.tag in ("activity", "activity-alias")]
     main = [a for a in app.findall("activity") if a.get(A + "name") == ".MainActivity"]
     if len(main) != 1:
         fail("the manifest lost its .MainActivity (found %d)" % len(main))
     for name, label in ACTIVITIES:
+        alias = alias_name(name)
         found = [a for a in app.findall("activity") if a.get(A + "name") == name]
         if len(found) != 1:
             fail("expected one %s activity in the manifest, found %d" % (name, len(found)))
         a = found[0]
-        if a.get(A + "exported") != "true":
-            fail("%s must be exported (the system's selection menu starts it)" % name)
-        if a.get(A + "label") != label:
-            fail("%s has the wrong label" % name)
-        filters = a.findall("intent-filter")
+        if len(list(a)) != 0:
+            fail("%s must have NO children: a closing </activity> line would get the deep-link plugin's midnote:// filters" % name)
+        if a.get(A + "exported") != "false":
+            fail("%s must not be exported itself (its alias is the way in)" % name)
+        aliases = [x for x in app.findall("activity-alias") if x.get(A + "name") == alias]
+        if len(aliases) != 1:
+            fail("expected one %s activity-alias in the manifest, found %d" % (alias, len(aliases)))
+        e = aliases[0]
+        if e.get(A + "targetActivity") != name:
+            fail("%s must target %s" % (alias, name))
+        if e.get(A + "exported") != "true":
+            fail("%s must be exported (the system's selection menu starts it)" % alias)
+        if e.get(A + "label") != label:
+            fail("%s has the wrong label" % alias)
+        if order.index(("activity", name)) > order.index(("activity-alias", alias)):
+            fail("%s must come after the activity it targets" % alias)
+        filters = e.findall("intent-filter")
         if len(filters) != 1:
-            fail("%s must have exactly one intent-filter" % name)
+            fail("%s must have exactly one intent-filter" % alias)
         f = filters[0]
         if [x.get(A + "name") for x in f.findall("action")] != [ACTION]:
-            fail("%s's intent-filter must have the single action %s" % (name, ACTION))
+            fail("%s's intent-filter must have the single action %s" % (alias, ACTION))
         if [x.get(A + "name") for x in f.findall("category")] != [CATEGORY]:
-            fail("%s's intent-filter must have the single category %s" % (name, CATEGORY))
+            fail("%s's intent-filter must have the single category %s" % (alias, CATEGORY))
         if [x.get(A + "mimeType") for x in f.findall("data")] != [MIME]:
-            fail("%s's intent-filter must accept only %s" % (name, MIME))
+            fail("%s's intent-filter must accept only %s" % (alias, MIME))
 
 
 def run():

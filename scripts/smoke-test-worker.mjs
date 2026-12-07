@@ -479,6 +479,8 @@ if (process.env.SMOKE_ONLINE) {
     if (spec.sync.delayMs) await new Promise((r) => setTimeout(r, spec.sync.delayMs));
     if (u.pathname === "/rest/v1/rpc/midnote_push_entries" && init.method === "POST") {
       if (spec.sync.status?.push) return json(spec.sync.status.push, { message: "fake server trouble" });
+      // Round G4: the server refuses a push that would make the cloud copy bigger than the plan allows (spec.sync.pushError = { code, message })
+      if (spec.sync.pushError) return json(spec.sync.pushError.status ?? 400, { code: spec.sync.pushError.code, message: spec.sync.pushError.message });
       const batch = JSON.parse(init.body).p_entries;
       const tx = syncTick();
       const out = [];
@@ -573,6 +575,13 @@ if (process.env.SMOKE_ONLINE) {
       if (spec.plan === "owner") return json(200, { ok: false, error: "owner", plan: "owner" });
       spec.plan = want === "premium" ? "premium" : null;
       return json(200, { ok: true, plan: want });
+    }
+    // Round G4: what the account keeps in the cloud (midnote_cloud_usage). spec.cloudUsage is the answer; spec.usageStatus makes the
+    // function fail instead (404 = the SQL has not been run yet).
+    if (u.pathname === "/rest/v1/rpc/midnote_cloud_usage" && init.method === "POST") {
+      if (spec.usageStatus) return json(spec.usageStatus, { code: spec.usageStatus === 404 ? "PGRST202" : "XX000", message: "fake server trouble" });
+      const premium = spec.plan === "premium" || spec.plan === "owner";
+      return json(200, spec.cloudUsage ?? { plan: spec.plan ?? "free", items: { used: 0, max: premium ? 5000 : 500 }, bytes: { used: 0, max: premium ? 104857600 : 10485760 }, pictures: { used: 0, bytes: 0 } });
     }
     if (u.pathname === "/rest/v1/midnote_entries" && init.method === "GET") {
       if (spec.sync.status?.pull) return json(spec.sync.status.pull, { message: "fake server trouble" });

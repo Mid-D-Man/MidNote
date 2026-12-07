@@ -11,11 +11,15 @@
   import Button from "$lib/components/ui/Button/Button.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
   import AuthDialog, { type AuthMode } from "$lib/components/layout/AuthDialog/AuthDialog.svelte";
+  import { onMount } from "svelte";
   import { account } from "$lib/stores/account.svelte";
   import { planState, currentPlanLabel, countFolders, countTags } from "$lib/stores/plan.svelte";
   import { countPictures } from "$lib/stores/pictureLimit.svelte";
+  import { cloudUsageState, currentCloudUsage, refreshCloudUsage } from "$lib/stores/cloudUsage.svelte";
+  import { syncStatus } from "$lib/stores/sync.svelte";
+  import { formatWhen } from "$lib/online/syncMessages";
   import { purchase, buyPremium, cancelPremium, currentProvider } from "$lib/stores/purchase.svelte";
-  import { ALWAYS_FREE, UNLIMITED, comparisonRows, limitsFor, usageText } from "$lib/utils/plan";
+  import { ALWAYS_FREE, UNLIMITED, comparisonRows, limitsFor, spaceUsageText, usageText } from "$lib/utils/plan";
 
   let confirmBuy = $state(false);
   let confirmCancel = $state(false);
@@ -36,13 +40,72 @@
         : "Premium lifts the limits below and adds automatic sync and more export formats.",
   );
 
-  // The three things with a limit, and how much of each is used. A limit of "no limit" shows the count only.
-  const usage = $derived([
+  interface Meter {
+    id: string;
+    label: string;
+    used: number;
+    limit: number;
+    /** shown as an amount of space ("1.4 MB of 10 MB") rather than a count */
+    space?: boolean;
+  }
+
+  // The three things with a limit on this phone, and how much of each is used. A limit of "no limit" shows the count only.
+  const usage: Meter[] = $derived([
     { id: "folders", label: "Folders", used: countFolders(), limit: limits.folders },
     { id: "tags", label: "Tags", used: countTags(), limit: limits.tags },
     { id: "pictures", label: "Your own pictures", used: countPictures(), limit: limits.pictures },
   ]);
+
+  // What the cloud copy holds, as the server counts it (asked when this screen opens, and after a plan change here).
+  const cloud = $derived(account.signedIn ? currentCloudUsage() : null);
+  const cloudMeters: Meter[] = $derived(
+    cloud
+      ? [
+          { id: "cloud-items", label: "Items in the cloud", used: cloud.items.used, limit: cloud.items.max },
+          { id: "cloud-space", label: "Cloud space", used: cloud.bytes.used, limit: cloud.bytes.max, space: true },
+          { id: "cloud-pictures", label: "Pictures in the cloud", used: cloud.pictures.used, limit: limitsFor(cloud.plan).cloudPictures.items },
+          { id: "cloud-picture-space", label: "Picture space", used: cloud.pictures.bytes, limit: limitsFor(cloud.plan).cloudPictures.bytes, space: true },
+        ]
+      : [],
+  );
+  const cloudFull = $derived(cloud !== null && (cloud.items.used >= cloud.items.max || cloud.bytes.used >= cloud.bytes.max));
+
+  onMount(() => {
+    if (account.signedIn) void refreshCloudUsage();
+  });
+
+  // a plan change here changes the limits: look again once it has gone through
+  function buy(): void {
+    void buyPremium().finally(() => void refreshCloudUsage());
+  }
+  function cancel(): void {
+    void cancelPremium().finally(() => void refreshCloudUsage());
+  }
 </script>
+
+{#snippet meter(u: Meter)}
+  {@const finite = u.limit !== UNLIMITED}
+  {@const full = finite && u.used >= u.limit}
+  <div class="meter" data-usage={u.id}>
+    <div class="meter-top">
+      <span class="meter-label">{u.label}</span>
+      <span class="meter-value" class:full>{u.space ? spaceUsageText(u.used, u.limit) : usageText(u.used, u.limit)}</span>
+    </div>
+    {#if finite}
+      <div
+        class="bar"
+        class:full
+        role="progressbar"
+        aria-label={u.label}
+        aria-valuemin="0"
+        aria-valuemax={u.limit}
+        aria-valuenow={Math.min(u.used, u.limit)}
+      >
+        <div class="fill" style:width={`${Math.min(100, Math.round((u.used / u.limit) * 100))}%`}></div>
+      </div>
+    {/if}
+  </div>
+{/snippet}
 
 <div class="premium">
   <section class="hero" aria-label="Your plan">
@@ -78,29 +141,28 @@
   <section class="card" aria-label="Your usage">
     <h3 class="title">Your usage</h3>
     {#each usage as u (u.id)}
-      {@const finite = u.limit !== UNLIMITED}
-      {@const full = finite && u.used >= u.limit}
-      <div class="meter" data-usage={u.id}>
-        <div class="meter-top">
-          <span class="meter-label">{u.label}</span>
-          <span class="meter-value" class:full>{usageText(u.used, u.limit)}</span>
-        </div>
-        {#if finite}
-          <div
-            class="bar"
-            class:full
-            role="progressbar"
-            aria-label={u.label}
-            aria-valuemin="0"
-            aria-valuemax={u.limit}
-            aria-valuenow={Math.min(u.used, u.limit)}
-          >
-            <div class="fill" style:width={`${Math.min(100, Math.round((u.used / u.limit) * 100))}%`}></div>
-          </div>
-        {/if}
-      </div>
+      {@render meter(u)}
     {/each}
   </section>
+
+  {#if account.signedIn}
+    <section class="card" aria-label="Your cloud usage">
+      <h3 class="title">In the cloud</h3>
+      {#if cloud}
+        {#each cloudMeters as u (u.id)}
+          {@render meter(u)}
+        {/each}
+        {#if cloudFull}
+          <p class="fine" role="status">Your cloud is full. New items stay on this phone until there is room.</p>
+        {/if}
+        <p class="fine">{syncStatus.lastSyncAt ? `Last synced ${formatWhen(syncStatus.lastSyncAt)}.` : "Not synced yet."} Notes on this phone have no limit.</p>
+      {:else if cloudUsageState.failed}
+        <p class="fine">Can't check right now.</p>
+      {:else}
+        <p class="fine">Checking…</p>
+      {/if}
+    </section>
+  {/if}
 
   <section class="card" aria-label="Free and Premium compared">
     <h3 class="title">What each plan has</h3>
@@ -133,15 +195,15 @@
   title="Get Premium?"
   description={provider.confirmText}
   confirmLabel="Get Premium"
-  onconfirm={() => void buyPremium()}
+  onconfirm={buy}
 />
 <ConfirmDialog
   bind:open={confirmCancel}
   title="Switch back to Free?"
-  description="What you made stays. The free limits apply to new folders, tags and pictures."
+  description="What you made stays. The free limits apply to new folders, tags and pictures, and to what you keep in the cloud."
   confirmLabel="Switch to Free"
   danger
-  onconfirm={() => void cancelPremium()}
+  onconfirm={cancel}
 />
 <AuthDialog bind:open={dialogOpen} bind:mode={dialogMode} />
 
@@ -208,6 +270,12 @@
     font-size: 14px;
     font-weight: 600;
     color: var(--text-hi);
+  }
+  .fine {
+    margin: var(--space-2) 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-lo);
   }
   .meter + .meter {
     margin-top: var(--space-3);
