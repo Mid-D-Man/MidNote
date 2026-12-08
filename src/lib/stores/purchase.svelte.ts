@@ -6,6 +6,7 @@ import { accountClient } from "$lib/stores/account.svelte";
 import { applyServerPlan, refreshPlan } from "$lib/stores/plan.svelte";
 import { pushToast } from "$lib/stores/toast.svelte";
 import { breadcrumb } from "$lib/debug/log.svelte";
+import type { BillingId } from "$lib/utils/pricing";
 import { createTestProvider, noPurchaseProvider, purchaseMessage, type PurchaseProvider, type PurchaseResult } from "$lib/utils/purchase";
 
 export const purchase = $state<{ busy: boolean }>({ busy: false });
@@ -18,14 +19,14 @@ export function currentProvider(): PurchaseProvider {
   return createTestProvider((path, init) => client.request(path, init));
 }
 
-async function run(kind: "buy" | "cancel"): Promise<boolean> {
+async function run(kind: "buy" | "cancel", billing?: BillingId): Promise<boolean> {
   if (purchase.busy) return false;
   const provider = currentProvider();
   purchase.busy = true;
-  breadcrumb(`premium: ${kind} (${provider.id})`);
+  breadcrumb(`premium: ${kind} (${provider.id}${billing ? `, ${billing}` : ""})`);
   let result: PurchaseResult;
   try {
-    result = kind === "buy" ? await provider.buy() : await provider.cancel();
+    result = kind === "buy" ? await provider.buy(billing) : await provider.cancel();
   } finally {
     purchase.busy = false;
   }
@@ -41,5 +42,5 @@ async function run(kind: "buy" | "cancel"): Promise<boolean> {
   return false;
 }
 
-export const buyPremium = () => run("buy");
+export const buyPremium = (billing?: BillingId) => run("buy", billing);
 export const cancelPremium = () => run("cancel");

@@ -13,6 +13,7 @@
 // Even with auto sync off, deleting something forever is still RECORDED (so the next manual sync
 // can tell the server); only the starting of a sync is manual.
 import * as storage from "$lib/storage";
+import type { Entry } from "$lib/types/entry";
 import { accountClient } from "$lib/stores/account.svelte";
 import { refresh as refreshEntries } from "$lib/stores/entries.svelte";
 import { sync as syncTags } from "$lib/stores/tags.svelte";
@@ -137,6 +138,15 @@ export function refreshWaiting(): void {
   } catch {
     syncStatus.waiting = 0;
   }
+}
+
+/**
+ * Round G5: the number on the cloud button. What is waiting to go up, worked out from the entries the screen already holds (so it
+ * follows every edit, add and delete) with the same rule the push uses. Until sync has started (its saved state is not loaded yet)
+ * it is whatever the last count said, so the badge never flashes a number that is not true.
+ */
+export function pendingFor(list: Entry[]): number {
+  return started ? countPending(list, state) : syncStatus.waiting;
 }
 
 function signedInUser(): string | null {

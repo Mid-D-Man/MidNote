@@ -6,6 +6,7 @@
 // Plain TypeScript. The one thing it needs from the app is a way to make a signed-in request to the server (`request`), handed in.
 import type { PlanId } from "$lib/utils/plan";
 import { parsePlan } from "$lib/utils/plan";
+import type { BillingId } from "$lib/utils/pricing";
 
 export type PurchaseErrorCode =
   | "signed-out" //     nobody is signed in
@@ -33,7 +34,8 @@ export interface PurchaseProvider {
   readonly confirmText: string;
   /** Can the person go back to Free from the screen? (The test provider only.) */
   readonly canCancel: boolean;
-  buy(): Promise<PurchaseResult>;
+  /** `billing` is the option the person chose on the paywall (1 Month / Lifetime / 1 Year). The test provider takes no payment and ignores it. */
+  buy(billing?: BillingId): Promise<PurchaseResult>;
   /** Back to the free plan. The test provider only; a real one would send the person to manage their subscription. */
   cancel(): Promise<PurchaseResult>;
 }

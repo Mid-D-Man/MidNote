@@ -149,6 +149,23 @@ export function comparisonRows(): ComparisonRow[] {
 export const ALWAYS_FREE = "Always free: your notes, settings sync, backup and restore, and the app lock.";
 
 /** "3 of 5", or just "3" when there is no limit. */
+/** What Premium adds, in a few short lines for the paywall: built from LIMITS so it cannot promise what the app does not enforce. */
+export interface Highlight {
+  icon: "folders" | "cloud" | "ai" | "export";
+  text: string;
+}
+
+export function premiumHighlights(): Highlight[] {
+  const p = LIMITS.premium;
+  const n = (v: number) => v.toLocaleString("en");
+  return [
+    { icon: "folders", text: p.folders === UNLIMITED && p.tags === UNLIMITED ? "Unlimited folders and tags" : `${n(p.folders)} folders and ${n(p.tags)} tags` },
+    { icon: "cloud", text: `${n(p.cloudEntries.items)} items in the cloud, synced automatically` },
+    { icon: "ai", text: p.aiCredits > 1 ? `${p.aiCredits}× the AI credits` : "The standard AI credits" },
+    { icon: "export", text: "Every export format" },
+  ];
+}
+
 export function usageText(used: number, limit: number): string {
   return limit === UNLIMITED ? String(used) : `${used} of ${limit}`;
 }

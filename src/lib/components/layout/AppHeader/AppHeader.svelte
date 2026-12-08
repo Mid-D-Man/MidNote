@@ -6,8 +6,11 @@
   import SettingsSheet from "$lib/components/layout/SettingsSheet/SettingsSheet.svelte";
   import TrashSheet from "$lib/components/layout/TrashSheet/TrashSheet.svelte";
   import { goto } from "$app/navigation";
-  import { syncNow, syncStatus } from "$lib/stores/sync.svelte";
+  import { onDestroy } from "svelte";
+  import { pendingFor, syncNow, syncStatus } from "$lib/stores/sync.svelte";
   import { account } from "$lib/stores/account.svelte";
+  import { entries } from "$lib/stores/entries.svelte";
+  import { planState } from "$lib/stores/plan.svelte";
   import { appHeaderTheme } from "$lib/stores/settings.svelte";
   import { resolveTheme, hexToRgba, getImageTextColorVars } from "$lib/utils/themePalette";
   import { customThemes } from "$lib/stores/customThemes.svelte";
@@ -47,6 +50,32 @@
         : "",
   );
 
+  // The red number on the cloud button: changes made here that have not gone up yet. Only when signed in (signed out nothing can
+  // go up), never above 99. It follows every edit because it is worked out from the entries themselves.
+  const waiting = $derived.by(() => {
+    void syncStatus.waiting; // a finished run and the first count at start-up both land here
+    void syncStatus.lastSyncAt;
+    return account.signedIn ? pendingFor(entries) : 0;
+  });
+  const waitingText = $derived(waiting > 99 ? "99+" : String(waiting));
+
+  // Tapping the logo answers with a wave across the bar from where the finger was, and a glow on the mark.
+  let headerEl = $state<HTMLElement | null>(null);
+  let wave = $state<{ id: number; x: number } | null>(null);
+  let waveTimer: ReturnType<typeof setTimeout> | null = null;
+  function pingLogo(e: MouseEvent) {
+    const box = headerEl?.getBoundingClientRect();
+    wave = { id: (wave?.id ?? 0) + 1, x: box ? Math.max(0, e.clientX - box.left) : 40 };
+    if (waveTimer) clearTimeout(waveTimer);
+    waveTimer = setTimeout(() => {
+      wave = null;
+      waveTimer = null;
+    }, 1100);
+  }
+  onDestroy(() => {
+    if (waveTimer) clearTimeout(waveTimer);
+  });
+
   // The cloud button. Signed out it opens sign-in; signed in it syncs now and says how it went.
   function handleSync() {
     if (!account.signedIn) {
@@ -57,18 +86,52 @@
   }
 </script>
 
-<header class="app-header" style={headerStyle}>
+<header class="app-header" style={headerStyle} bind:this={headerEl}>
+  {#if wave}
+    {#key wave.id}
+      <span class="wave" aria-hidden="true" style:--wx="{wave.x}px"></span>
+      <span class="ring" aria-hidden="true" style:--wx="{wave.x}px"></span>
+    {/key}
+  {/if}
+
   <Button variant="ghost" size="icon" aria-label="Open menu" onclick={() => (menuOpen = true)}>
     <BurgerIcon open={menuOpen} />
   </Button>
 
-  <h1><img src="/midnote-logo.svg" alt="" class="logo-mark" /> MidNote</h1>
+  <h1>
+    <button type="button" class="brand" aria-label="MidNote" onclick={pingLogo}>
+      <img src="/midnote-logo.svg" alt="" class="logo-mark" class:glow={wave !== null} />
+      MidNote
+    </button>
+  </h1>
 
-  <Button variant="ghost" size="icon" aria-label="Cloud sync" aria-busy={syncStatus.running} onclick={handleSync}>
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
-    </svg>
-  </Button>
+  <div class="actions">
+    <Button variant="ghost" size="icon" class="premium-btn" aria-label="Premium plans" onclick={() => void goto("/settings/premium")}>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill={planState.plan === "free" ? "none" : "currentColor"} stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8z" />
+      </svg>
+    </Button>
+
+    <Button
+      variant="ghost"
+      size="icon"
+      class="has-badge"
+      aria-label="Cloud sync"
+      aria-busy={syncStatus.running}
+      aria-describedby={waiting > 0 ? "cloud-waiting" : undefined}
+      onclick={handleSync}
+    >
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+      </svg>
+      {#if waiting > 0}
+        <span class="count" aria-hidden="true" data-count={waiting}>{waitingText}</span>
+      {/if}
+    </Button>
+    {#if waiting > 0}
+      <span id="cloud-waiting" class="sr-only">{waiting === 1 ? "1 change" : `${waiting} changes`} waiting to be sent</span>
+    {/if}
+  </div>
 </header>
 
 <!-- The menu's Back button is the burger icon turned into a cross, where the burger was (same height and spot as the burger in the bar above): tapping it closes the menu -->
@@ -106,6 +169,8 @@
 
 <style>
   .app-header {
+    position: relative;
+    overflow: hidden;
     height: var(--app-header-height);
     border-bottom: 1px solid var(--hairline);
     background: var(--surface);
@@ -113,6 +178,131 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .app-header :global(.premium-btn) {
+    color: var(--accent-2);
+  }
+  .app-header :global(.has-badge) {
+    position: relative;
+    overflow: visible;
+  }
+  /* the red ball: how many changes have not gone up yet (99+ at most) */
+  .count {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+    background: #e5484d;
+    border: 1.5px solid var(--surface);
+    pointer-events: none;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  /* the logo: a plain button, looking like it did */
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 4px 6px;
+    margin: 0 -6px;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .logo-mark.glow {
+    animation: logo-glow 0.9s ease-out;
+  }
+  /* a wave of light from where the logo was tapped across the whole bar, and a ring behind it */
+  .wave,
+  .ring {
+    position: absolute;
+    left: var(--wx, 40px);
+    top: 50%;
+    width: 44px;
+    height: 44px;
+    margin: -22px 0 0 -22px;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: scale(0);
+  }
+  .wave {
+    background: radial-gradient(circle, var(--accent) 0%, transparent 68%);
+    animation: wave-out 0.95s ease-out forwards;
+  }
+  .ring {
+    border: 2px solid var(--accent-2);
+    animation: ring-out 0.8s ease-out 0.05s forwards;
+  }
+  @keyframes wave-out {
+    0% {
+      transform: scale(0);
+      opacity: 0.55;
+    }
+    100% {
+      transform: scale(26);
+      opacity: 0;
+    }
+  }
+  @keyframes ring-out {
+    0% {
+      transform: scale(0);
+      opacity: 0.9;
+    }
+    100% {
+      transform: scale(18);
+      opacity: 0;
+    }
+  }
+  @keyframes logo-glow {
+    0% {
+      box-shadow: 0 0 0 0 rgba(201, 162, 75, 0);
+    }
+    35% {
+      box-shadow: 0 0 14px 6px rgba(201, 162, 75, 0.85);
+    }
+    100% {
+      box-shadow: 0 0 0 0 rgba(201, 162, 75, 0);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wave,
+    .ring {
+      display: none;
+    }
+    .logo-mark.glow {
+      animation: none;
+      box-shadow: 0 0 10px 3px rgba(201, 162, 75, 0.7);
+    }
   }
   h1 {
     font-family: var(--font-display);
