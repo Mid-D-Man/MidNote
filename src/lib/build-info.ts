@@ -17,7 +17,7 @@ export const BUILD_TIME: string = import.meta.env.VITE_BUILD_TIME || "unbuilt";
 // Kept as ONE plain comparison on purpose: the bundler can only drop the unreachable code when it can see the answer at build time.
 export const DEV_TOOLS: boolean = import.meta.env.DEV || import.meta.env.VITE_DEV_TOOLS === "on";
 
-// Test purchases switch (Round G2). ON means this build's Premium screen can "buy" Premium with NO payment (the test provider in
+// Test purchases switch (Round G2). ON means this build's Plans screen can "buy" Gold or Platinum with NO payment (the test provider in
 // utils/purchase.ts, backed by midnote_test_set_plan on the server, which has its own off switch). OFF (the default for a build that
 // is not asked for it) has no way to buy at all, and the test code is left out of the build.
 //   - `vite dev`: always ON.

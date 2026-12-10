@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Rounds G1 + G2 — proves what the two build switches (src/lib/build-info.ts) did to the FINISHED build in build/:
 //   DEV_TOOLS     VITE_DEV_TOOLS=on   the debug panel, Settings -> Developer, the log capture
-//   PAYMENTS_TEST VITE_PAYMENTS=test  the test purchase (Premium with no payment) and its server call
+//   PAYMENTS_TEST VITE_PAYMENTS=test  the test purchase (Gold or Platinum with no payment) and its server call
 //
 //   node scripts/check-dev-tools-leak.mjs off                  the build was made WITHOUT the dev-tools switch (payments: also off)
 //   node scripts/check-dev-tools-leak.mjs on                   made WITH VITE_DEV_TOOLS=on (payments: off)

@@ -15,7 +15,8 @@
   import { downloadFiles } from "$lib/utils/selectionActions";
   import { buildEntryDocument, DOC_FORMATS, type DocFormat } from "$lib/utils/export";
   import { pushToast } from "$lib/stores/toast.svelte";
-  import { exportAllowed, seePremium } from "$lib/stores/plan.svelte";
+  import { exportAllowed, exportPlanLabel, planState, seePlans } from "$lib/stores/plan.svelte";
+  import { exportRefusal } from "$lib/utils/plan";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { Entry } from "$lib/types/entry";
 
@@ -25,10 +26,11 @@
 
   async function run(format: DocFormat) {
     if (busy) return;
-    // Round G1: the free plan exports plain text; the other formats are premium. Said, not hidden: the rows stay and say so.
+    // Round G1/G6: the free plan exports plain text, Gold adds Markdown, Platinum has every format. Said, not hidden: the rows stay
+    // and say which plan they need.
     if (!exportAllowed(format)) {
       const label = DOC_FORMATS.find((f) => f.id === format)?.label ?? "That format";
-      pushToast({ title: `${label} is a premium format`, description: "Plain text export is free.", action: seePremium, durationMs: 6000 });
+      pushToast({ ...exportRefusal(planState.plan, format, label), action: seePlans, durationMs: 6000 });
       return;
     }
     busy = format;
@@ -73,7 +75,7 @@
           <span class="detail">{f.detail}</span>
         </span>
         {#if !exportAllowed(f.id)}
-          <span class="premium">Premium</span>
+          <span class="premium">{exportPlanLabel(f.id)}</span>
         {/if}
         {#if busy === f.id}
           <span class="spin" aria-hidden="true"></span>

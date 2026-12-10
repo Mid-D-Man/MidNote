@@ -38,8 +38,8 @@
     open = true;
   }
 
-  function handleOpenPremium() {
-    breadcrumb("settings: premium tapped");
+  function handleOpenPlans() {
+    breadcrumb("settings: plans tapped");
     open = false;
     void goto("/settings/premium");
   }
@@ -84,7 +84,7 @@
     <PhoneUnlockRow />
     <AutoLockRow stacked />
     <AppPasswordRow />
-    <SettingsRow label="Premium" desc={`${currentPlanLabel()} plan. See what each plan has.`} chevron aria-label="Open Premium" onclick={handleOpenPremium} />
+    <SettingsRow label="Plans" desc={`${currentPlanLabel()} plan. See what each plan has.`} chevron aria-label="Open Plans" onclick={handleOpenPlans} />
     <SettingsRow
       label="Advanced settings"
       desc="Fonts, read aloud, app password and more."

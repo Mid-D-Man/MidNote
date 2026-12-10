@@ -37,8 +37,8 @@ if (!existsSync(BUILD_DIR)) {
 //   npm run build && npm run smoke                                  the regular build (no developer tools)
 //   VITE_DEV_TOOLS=on npm run build && VITE_DEV_TOOLS=on npm run smoke
 const DEV_TOOLS = process.env.VITE_DEV_TOOLS === "on";
-// Round G2: whether build/ was made with test purchases (VITE_PAYMENTS=test, see src/lib/build-info.ts): the Premium screen can switch an
-// account to Premium with no payment. Same rule as DEV_TOOLS: run the smoke with the value the build was made with.
+// Round G2: whether build/ was made with test purchases (VITE_PAYMENTS=test, see src/lib/build-info.ts): the Plans screen can switch an
+// account to Gold or Platinum with no payment. Same rule as DEV_TOOLS: run the smoke with the value the build was made with.
 const PAYMENTS_TEST = process.env.VITE_PAYMENTS === "test";
 const DEVELOPER_ROW = DEV_TOOLS ? { expectSelector: '[aria-label="Open Developer settings"]' } : { expectNoSelector: '[aria-label="Open Developer settings"]' };
 
@@ -277,20 +277,23 @@ const RV_LINES = [
 ];
 const syncNote = (id, title, lastModified, extra = {}) => ({ id, type: "regular", title, content: "x", tags: [], lastModified, isBookmarked: false, encrypted: false, ...extra });
 // Sync is MANUAL by default (the "Sync automatically" switch is off); these scenarios are about the automatic behaviour, so they switch it on.
-// Round G1: these signed-in phones are on the PREMIUM plan (automatic sync and every export format are premium): the plan the phone
-// last heard is kept in storage like a real premium phone's, and the fake server agrees. The plan scenarios below use their own.
+// Round G1/G6: these signed-in phones are on the PLATINUM plan (automatic sync and every export format come with it; Gold has some of them):
+// the plan the phone last heard is kept in storage like a real paid phone's, and the fake server agrees. The plan scenarios below use their own.
 const PLAN_CACHE = (plan) => JSON.stringify({ v: 1, userId: SEED_UID, plan });
-const SYNC_STORAGE = { "midnote:session": SESSION_VALID, "midnote:sync-auto": "on", "midnote:plan": PLAN_CACHE("premium") };
+const SYNC_STORAGE = { "midnote:session": SESSION_VALID, "midnote:sync-auto": "on", "midnote:plan": PLAN_CACHE("platinum") };
 // ...and the same signed-in phone with the switch left alone (off).
-const SYNC_STORAGE_MANUAL = { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("premium") };
-const syncOnline = (sync, plan = "premium") => ({ users: [SEED_USER], validAccess: ["AT-seed"], sync, plan });
+const SYNC_STORAGE_MANUAL = { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("platinum") };
+const syncOnline = (sync, plan = "platinum") => ({ users: [SEED_USER], validAccess: ["AT-seed"], sync, plan });
 // a signed-in phone with NO plan row on the server: the free plan
 const FREE_PHONE = { storage: { "midnote:session": SESSION_VALID }, online: syncOnline({ rows: [] }, null) };
-const PREMIUM_PHONE = { storage: SYNC_STORAGE_MANUAL, online: syncOnline({ rows: [] }) };
-// ...an owner phone (the developer's own account: no payment, everything premium has), signed in with nothing kept from before
+const PLATINUM_PHONE = { storage: SYNC_STORAGE_MANUAL, online: syncOnline({ rows: [] }) };
+// a signed-in phone on the GOLD plan (automatic sync and Markdown export, but not Word or PDF; 25 folders, 100 tags, 50 pictures)
+const GOLD_PHONE = { storage: { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("gold") }, online: syncOnline({ rows: [] }, "gold") };
+// ...an owner phone (the developer's own account: no payment, everything Platinum has), signed in with nothing kept from before
 // a signed-in free phone on a server whose test-purchase switch is ON (and one where it is off)
 const TEST_FREE = { storage: { "midnote:session": SESSION_VALID }, online: { ...syncOnline({ rows: [] }, null), testPurchases: "on" } };
-const TEST_PREMIUM = { storage: { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("premium") }, online: { ...syncOnline({ rows: [] }, "premium"), testPurchases: "on" } };
+const TEST_PLATINUM = { storage: { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("platinum") }, online: { ...syncOnline({ rows: [] }, "platinum"), testPurchases: "on" } };
+const TEST_GOLD = { storage: { "midnote:session": SESSION_VALID, "midnote:plan": PLAN_CACHE("gold") }, online: { ...syncOnline({ rows: [] }, "gold"), testPurchases: "on" } };
 const picturesSeed = (n) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `th-plan-${i + 1}`, data: "data:image/jpeg;base64,AAAA", width: 720, height: 400, createdAt: `2026-11-01T10:00:${String(i).padStart(2, "0")}.000Z`, textColor: "#ffffff" })));
 const OWNER_PHONE = { storage: { "midnote:session": SESSION_VALID }, online: syncOnline({ rows: [] }, "owner") };
 const folderSeed = (n) => Array.from({ length: n }, (_, i) => smokeFolder(`f-plan-${i + 1}`, `Folder ${i + 1}`));
@@ -2047,8 +2050,8 @@ function syncScenarios() {
       path: "/",
       seed: [],
       storage: { "midnote:samples-decided": "examples-decided", "midnote:sync-auto": "on" },
-      // Round G1: automatic sync is a premium feature, so this is a premium account (the phone waits for the plan before deciding)
-      online: { users: [A_USER], plan: "premium", sync: { rows: [{ id: "n-cloud1", type: "regular", title: "Cloud note one", lastModified: T_MID }] } },
+      // Round G1: automatic sync needs a paid plan, so this is a Platinum account (the phone waits for the plan before deciding)
+      online: { users: [A_USER], plan: "platinum", sync: { rows: [{ id: "n-cloud1", type: "regular", title: "Cloud note one", lastModified: T_MID }] } },
       steps: [
         { click: "Cloud sync" },
         { expectSelector: 'input[aria-label="Email"]' },
@@ -3738,7 +3741,7 @@ const SCENARIOS = [
     name: "note — export as PDF + Word",
     path: `/note/${NOTE_ID}`,
     seed: SEED_ENTRIES,
-    ...PREMIUM_PHONE, // PDF and Word are premium formats
+    ...PLATINUM_PHONE, // PDF and Word come with Platinum
     steps: [
       { click: "More" },
       { click: "Export as" },
@@ -3757,14 +3760,14 @@ const SCENARIOS = [
     name: "todo — export as PDF",
     path: `/todo/${TODO_ID}`,
     seed: SEED_ENTRIES,
-    ...PREMIUM_PHONE,
+    ...PLATINUM_PHONE,
     steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as PDF" }, { wait: 500 }, { expectDownload: { ext: ".pdf", magic: "%PDF-", minBytes: 700 } }],
   },
   {
     name: "board — export as Word",
     path: `/board/${BOARD_ID}`,
     seed: SEED_ENTRIES,
-    ...PREMIUM_PHONE,
+    ...PLATINUM_PHONE,
     steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Word document" }, { wait: 500 }, { expectDownload: { ext: ".docx", magic: "PK", minBytes: 1500 } }],
   },
   // Round 30: Comments. Post two, confirm both reach STORAGE (saveEntry),
@@ -5896,11 +5899,11 @@ const SCENARIOS = [
   // Android reports "cancelled" even after a successful send: no toast either way.
   { name: "note — share cancelled is silent", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, share: "cancel", steps: [{ click: "More" }, { click: "Share" }, { wait: 200 }, { expectGlobalIncludes: { name: "__shareCalls", substring: "native:" } }, { expectNoText: "Couldn" }, { expectNoText: "Copied to clipboard" }] },
   // Round 34: Markdown export. Real bytes, starting with the title as an H1.
-  { name: "note — export markdown", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, ...PREMIUM_PHONE, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
-  { name: "todo — export markdown", path: `/todo/${TODO_ID}`, seed: SEED_ENTRIES, ...PREMIUM_PHONE, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test todo", minBytes: 20 } }] },
+  { name: "note — export markdown", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, ...PLATINUM_PHONE, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
+  { name: "todo — export markdown", path: `/todo/${TODO_ID}`, seed: SEED_ENTRIES, ...PLATINUM_PHONE, steps: [{ click: "More" }, { click: "Export as" }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test todo", minBytes: 20 } }] },
   // Round 34: the top-bar download button opens the same format picker (it
   // used to write a .txt straight away), so a single tap path reaches Markdown.
-  { name: "note — top-bar export opens picker", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, ...PREMIUM_PHONE, steps: [{ click: "Export" }, { expectSelector: '[aria-label="Export as Markdown"]' }, { expectSelector: '[aria-label="Export as PDF"]' }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
+  { name: "note — top-bar export opens picker", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, ...PLATINUM_PHONE, steps: [{ click: "Export" }, { expectSelector: '[aria-label="Export as Markdown"]' }, { expectSelector: '[aria-label="Export as PDF"]' }, { click: "Export as Markdown" }, { wait: 500 }, { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } }] },
   // Round 34: editing a comment through the real sheet. Post one, edit it,
   // and the SAVED text is the edited one (the old text is gone from storage).
   {
@@ -6769,8 +6772,9 @@ const SCENARIOS = [
   },
   // Round 47: folders. The Folders tab is a browser; the other tabs keep listing everything.
   { name: "folders — a fresh install has the Examples folder", path: "/", steps: [{ clickSelector: FOLDER_TAB }, { expectText: "Examples" }, { expectText: "2 notes · 1 todo · 1 board" }, { expectSelector: ".tag" }] },
-  // ---- Round G1: the freemium GATING pass. Free: 5 folders, 20 tags, sync by tapping Sync now, plain-text export. Premium and owner
-  // (the developer's own account, set by hand in the database): no limits. A limit only stops something NEW being made.
+  // ---- Round G1/G6: the freemium GATING pass and the tiers. Free: 5 folders, 20 tags, sync by tapping Sync now, plain-text export.
+  // Gold: 25 folders, 100 tags, automatic sync, Markdown too. Platinum and owner (the developer's own account, set by hand in the
+  // database): no folder or tag limit, every export format. A limit only stops something NEW being made.
   {
     name: "plan — free: the 6th folder is refused and the five stay",
     path: "/",
@@ -6803,7 +6807,7 @@ const SCENARIOS = [
     steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectStored: "Sixth" }, { expectNoText: "The free plan" }],
   },
   {
-    name: "plan — a premium phone that can't reach the server keeps the plan it had",
+    name: "plan — a Platinum phone that can't reach the server keeps the plan it had",
     path: "/",
     seed: folderSeed(5),
     storage: SYNC_STORAGE_MANUAL,
@@ -6874,18 +6878,18 @@ const SCENARIOS = [
     steps: [
       { wait: 500 },
       { click: "Sync automatically" },
-      { expectText: "Automatic sync is a premium feature" },
+      { expectText: "Automatic sync needs Gold" },
       { expectSelector: '[aria-label="Sync automatically"][aria-checked="false"]' },
       { expectNotStored: "midnote:sync-auto" },
       { expectSelector: '[aria-label="Sync now"]' },
     ],
   },
   {
-    name: "plan — premium: Sync automatically switches on",
+    name: "plan — platinum: Sync automatically switches on",
     path: "/settings/account",
     seed: [syncNote("n1", "A note", T_MID)],
-    ...PREMIUM_PHONE,
-    steps: [{ wait: 500 }, { click: "Sync automatically" }, { wait: 800 }, { expectSelector: '[aria-label="Sync automatically"][aria-checked="true"]' }, { expectNoText: "premium feature" }],
+    ...PLATINUM_PHONE,
+    steps: [{ wait: 500 }, { click: "Sync automatically" }, { wait: 800 }, { expectSelector: '[aria-label="Sync automatically"][aria-checked="true"]' }, { expectNoText: "Automatic sync needs" }],
   },
   {
     name: "plan — free: a stored 'automatic sync on' does nothing by itself and the switch reads off",
@@ -6900,15 +6904,17 @@ const SCENARIOS = [
     ],
   },
   {
-    name: "plan — free: Word, PDF and Markdown say Premium and export nothing; plain text still exports",
+    name: "plan — free: Markdown says Gold, Word and PDF say Platinum, none of them export; plain text still exports",
     path: `/note/${NOTE_ID}`,
     seed: SEED_ENTRIES,
     steps: [
       { click: "More" },
       { click: "Export as" },
-      { expectText: "Premium" },
+      { expectSelectorText: { selector: '[aria-label="Export as Markdown"] .premium', text: "Gold" } },
+      { expectSelectorText: { selector: '[aria-label="Export as Word document"] .premium', text: "Platinum" } },
       { click: "Export as Word document" },
-      { expectText: "Word document is a premium format" },
+      { expectText: "Word document needs Platinum" },
+      { expectText: "Plain text export is free." },
       { click: "Export as PDF" },
       { click: "Export as Markdown" },
       { wait: 300 },
@@ -6918,12 +6924,61 @@ const SCENARIOS = [
       { expectDownload: { ext: ".txt", minBytes: 5 } },
     ],
   },
-  // ---- Round G2: the Premium screen. Test purchases (no payment) exist only in a build made with VITE_PAYMENTS=test; a regular build says
+  {
+    name: "plan — gold: the 26th folder is refused, with what Platinum has",
+    path: "/",
+    seed: folderSeed(25),
+    ...GOLD_PHONE,
+    steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Twenty-sixth"), { expectText: "The Gold plan has up to 25 folders. Platinum has no limit." }, { expectNotStored: "Twenty-sixth" }, { expectText: "Folder 25" }],
+  },
+  {
+    name: "plan — gold: a 6th folder is allowed (the free limit is gone)",
+    path: "/",
+    seed: folderSeed(5),
+    ...GOLD_PHONE,
+    steps: [{ wait: 600 }, { clickSelector: FOLDER_TAB }, ...NEW_FOLDER("Sixth"), { expectStored: "Sixth" }, { expectNoText: "The free plan" }, { expectNoText: "The Gold plan has" }],
+  },
+  {
+    name: "plan — gold: a 21st tag is fine",
+    path: "/settings/tags",
+    seed: [smokeFolder("f-x", "X")],
+    storage: { "midnote:known-tags": TAGS_20, ...GOLD_PHONE.storage },
+    online: GOLD_PHONE.online,
+    steps: [{ wait: 600 }, { type: { label: "New shared tag", value: "Overflow" } }, { click: "Add shared tag" }, { expectText: "Shared tag added" }, { expectStored: "Overflow" }],
+  },
+  {
+    name: "plan — gold: Sync automatically switches on",
+    path: "/settings/account",
+    seed: [syncNote("n1", "A note", T_MID)],
+    ...GOLD_PHONE,
+    steps: [{ wait: 500 }, { click: "Sync automatically" }, { wait: 800 }, { expectSelector: '[aria-label="Sync automatically"][aria-checked="true"]' }, { expectNoText: "Automatic sync needs" }],
+  },
+  {
+    name: "plan — gold: Markdown exports, Word says it needs Platinum and what Gold does export",
+    path: `/note/${NOTE_ID}`,
+    seed: SEED_ENTRIES,
+    ...GOLD_PHONE,
+    steps: [
+      { wait: 500 },
+      { click: "More" },
+      { click: "Export as" },
+      { expectNoSelector: '[aria-label="Export as Markdown"] .premium' },
+      { expectSelectorText: { selector: '[aria-label="Export as PDF"] .premium', text: "Platinum" } },
+      { click: "Export as Word document" },
+      { expectText: "Word document needs Platinum" },
+      { expectText: "Your plan exports Plain text and Markdown." },
+      { expectDownloadCount: 0 },
+      { click: "Export as Markdown" },
+      { wait: 500 },
+      { expectDownload: { ext: ".md", magic: "# Smoke test note", minBytes: 20 } },
+    ],
+  },
+  // ---- Round G2/G6: the Plans screen. Test purchases (no payment) exist only in a build made with VITE_PAYMENTS=test; a regular build says
   // "Not available yet" and has none of that code. The server decides too: its own test switch must be on.
   ...(PAYMENTS_TEST
     ? [
         {
-          name: "premium — free account: usage, the table, then Get Premium (no payment) -> Premium",
+          name: "plans — free account: usage, the table, then Get Gold (no payment) -> Gold, with Platinum still to get",
           path: "/settings/premium",
           seed: folderSeed(3),
           ...TEST_FREE,
@@ -6934,64 +6989,92 @@ const SCENARIOS = [
             { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3 of 5" } },
             { expectText: "Pictures in the cloud" },
             { expectText: "10 · 4 MB" },
-            { expectText: "100 · 16 MB" },
+            { expectText: "50 · 8 MB" },
+            { expectText: "150 · 24 MB" },
             { expectText: "Always free:" },
-            { click: "Get Premium" },
-            { expectText: "Premium is switched on for this account." },
+            { click: "Get Gold" },
+            { expectText: "Gold is switched on for this account." },
             { clickSelector: ".confirm" },
             { wait: 800 },
-            { expectText: "Every limit below is lifted." },
+            { expectText: "You're on Gold" },
             { expectSelector: '[aria-label="Switch back to Free"]' },
-            { expectNoSelector: '[aria-label="Get Premium"]' },
-            { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3" } },
-            { expectStored: '"plan":"premium"' },
+            { expectNoSelector: '[aria-label="Get Gold"]' },
+            { expectSelector: '[aria-label="Upgrade to Platinum"]' },
+            { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3 of 25" } },
+            { expectStored: '"plan":"gold"' },
             { expectGlobalCount: { name: "__onlineCalls", substring: "midnote_test_set_plan", count: 1 } },
           ],
         },
         {
-          name: "premium — Switch back to Free asks first, then the free plan and its limits are back",
+          name: "plans — a Gold account sees Platinum at the upgrade price, gets it, and has nothing left to buy",
           path: "/settings/premium",
           seed: folderSeed(3),
-          ...TEST_PREMIUM,
+          ...TEST_GOLD,
+          steps: [
+            { wait: 800 },
+            { expectText: "You're on Gold" },
+            { expectSelector: '[data-plan="gold"][disabled]' },
+            { expectSelector: '[data-plan="free"][disabled]' },
+            { expectSelectorText: { selector: '[data-plan="gold"] .sub', text: "Your plan" } },
+            { expectSelectorText: { selector: '[data-plan="platinum"] .price', text: "$12" } },
+            { expectSelectorText: { selector: '[data-plan="platinum"] .sub', text: "Upgrade from Gold" } },
+            { expectSelector: '[data-plan="platinum"][aria-checked="true"]' },
+            { expectText: "One-time upgrade. Yours to keep." },
+            { click: "Upgrade to Platinum" },
+            { expectText: "Platinum is switched on for this account." },
+            { clickSelector: ".confirm" },
+            { wait: 800 },
+            { expectText: "You're on Platinum" },
+            { expectNoSelector: '[role="radiogroup"]' },
+            { expectNoSelector: '[aria-label="Upgrade to Platinum"]' },
+            { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3" } },
+            { expectStored: '"plan":"platinum"' },
+          ],
+        },
+        {
+          name: "plans — Switch back to Free asks first, then the free plan and its limits are back",
+          path: "/settings/premium",
+          seed: folderSeed(3),
+          ...TEST_PLATINUM,
           steps: [
             { wait: 600 },
-            { expectText: "Every limit below is lifted." },
+            { expectText: "The top plan: no folder or tag limit, and the most cloud space." },
             { click: "Switch back to Free" },
             { expectText: "The free limits apply to new folders, tags and pictures, and to what you keep in the cloud." },
             { clickSelector: ".confirm" },
             { wait: 800 },
             { expectText: "You're on the free plan" },
-            { expectSelector: '[aria-label="Get Premium"]' },
+            { expectSelector: '[aria-label="Get Gold"]' },
             { expectSelectorText: { selector: '[data-usage="folders"] .meter-value', text: "3 of 5" } },
-            { expectNotStored: '"plan":"premium"' },
+            { expectNotStored: '"plan":"platinum"' },
           ],
         },
         {
-          name: "premium — the server's test switch is off: told so, still free, nothing changed",
+          name: "plans — the server's test switch is off: told so, still free, nothing changed",
           path: "/settings/premium",
           seed: folderSeed(3),
           storage: TEST_FREE.storage,
           online: { ...TEST_FREE.online, testPurchases: "off" },
-          steps: [{ wait: 600 }, { click: "Get Premium" }, { clickSelector: ".confirm" }, { wait: 600 }, { expectText: "Test purchases are switched off." }, { expectText: "You're on the free plan" }, { expectNotStored: '"plan":"premium"' }],
+          steps: [{ wait: 600 }, { click: "Get Gold" }, { clickSelector: ".confirm" }, { wait: 600 }, { expectText: "Test purchases are switched off." }, { expectText: "You're on the free plan" }, { expectNotStored: '"plan":"gold"' }],
         },
         {
-          name: "premium — the purchase function missing on the server: told it isn't available, never a crash",
+          name: "plans — the purchase function missing on the server: told it isn't available, never a crash",
           path: "/settings/premium",
           seed: folderSeed(3),
           storage: TEST_FREE.storage,
           online: { ...TEST_FREE.online, testRpcStatus: 404 },
-          steps: [{ wait: 600 }, { click: "Get Premium" }, { clickSelector: ".confirm" }, { wait: 600 }, { expectText: "Premium isn't available yet." }, { expectText: "You're on the free plan" }],
+          steps: [{ wait: 600 }, { click: "Get Gold" }, { clickSelector: ".confirm" }, { wait: 600 }, { expectText: "Buying a plan isn't available yet." }, { expectText: "You're on the free plan" }],
         },
         {
-          name: "premium — the owner account: no buy and no switch-back buttons, ever",
+          name: "plans — the owner account: no buy and no switch-back buttons, ever",
           path: "/settings/premium",
           seed: folderSeed(3),
           storage: OWNER_PHONE.storage,
           online: { ...OWNER_PHONE.online, testPurchases: "on" },
-          steps: [{ wait: 600 }, { expectText: "Owner account" }, { expectText: "Everything is on. Nothing to buy." }, { expectNoSelector: '[aria-label="Get Premium"]' }, { expectNoSelector: '[aria-label="Switch back to Free"]' }],
+          steps: [{ wait: 600 }, { expectText: "Owner account" }, { expectText: "Everything is on. Nothing to buy." }, { expectNoSelector: '[aria-label="Get Gold"]' }, { expectNoSelector: '[aria-label="Upgrade to Platinum"]' }, { expectNoSelector: '[aria-label="Switch back to Free"]' }],
         },
         {
-          name: "paywall — three plans, Lifetime in the middle and chosen first; prices in dollars; picking one moves the choice and the line under it",
+          name: "paywall — Free, Gold, Platinum: Gold in the middle and chosen first; prices in dollars; picking Platinum moves the choice, the features and the button",
           path: "/settings/premium",
           seed: folderSeed(3),
           storage: TEST_FREE.storage,
@@ -6999,21 +7082,24 @@ const SCENARIOS = [
           steps: [
             { wait: 800 },
             { expectSelector: '[role="radiogroup"][aria-label="Choose a plan"]' },
-            { expectSelectorText: { selector: '[data-plan="monthly"] .price', text: "$1.49" } },
-            { expectSelectorText: { selector: '[data-plan="lifetime"] .price', text: "$24.99" } },
-            { expectSelectorText: { selector: '[data-plan="yearly"] .price', text: "$9.99" } },
-            { expectSelectorText: { selector: '[data-plan="yearly"] .sub', text: "$0.83 / month" } },
-            { expectSelectorText: { selector: '[data-plan="yearly"] .tag', text: "Save 44%" } },
-            { expectSelectorText: { selector: '[data-plan="lifetime"] .tag', text: "Best value" } },
-            { expectSelector: '[data-plan="lifetime"][aria-checked="true"]' },
-            { expectSelector: '[data-plan="monthly"][aria-checked="false"]' },
+            { expectSelectorText: { selector: '[data-plan="free"] .price', text: "Free" } },
+            { expectSelectorText: { selector: '[data-plan="gold"] .price', text: "$7.99" } },
+            { expectSelectorText: { selector: '[data-plan="platinum"] .price', text: "$19.99" } },
+            { expectSelectorText: { selector: '[data-plan="gold"] .tag', text: "Most popular" } },
+            { expectSelector: '[data-plan="free"][disabled]' },
+            { expectSelector: '[data-plan="gold"][aria-checked="true"]' },
+            { expectSelector: '[data-plan="platinum"][aria-checked="false"]' },
+            { expectSelector: '[aria-label="What Gold adds"]' },
+            { expectText: "25 folders and 100 tags" },
+            { expectSelector: '[aria-label="Get Gold"]' },
             { expectText: "One-time purchase. Yours to keep." },
-            { clickSelector: '[data-plan="yearly"]' },
-            { expectSelector: '[data-plan="yearly"][aria-checked="true"]' },
-            { expectSelector: '[data-plan="lifetime"][aria-checked="false"]' },
-            { expectText: "Renews every year until you cancel." },
-            { clickSelector: '[data-plan="monthly"]' },
-            { expectText: "Renews every month until you cancel." },
+            { clickSelector: '[data-plan="platinum"]' },
+            { expectSelector: '[data-plan="platinum"][aria-checked="true"]' },
+            { expectSelector: '[data-plan="gold"][aria-checked="false"]' },
+            { expectSelector: '[aria-label="What Platinum adds"]' },
+            { expectText: "Unlimited folders and tags" },
+            { expectSelector: '[aria-label="Get Platinum"]' },
+            { expectNoText: "Renews" },
           ],
         },
         {
@@ -7025,23 +7111,20 @@ const SCENARIOS = [
           online: TEST_FREE.online,
           steps: [
             { wait: 800 },
-            { expectSelectorText: { selector: '[data-plan="monthly"] .price', text: "\u20a61,200" } },
-            { expectSelectorText: { selector: '[data-plan="lifetime"] .price', text: "\u20a624,900" } },
-            { expectSelectorText: { selector: '[data-plan="yearly"] .price', text: "\u20a69,900" } },
-            { expectSelectorText: { selector: '[data-plan="yearly"] .sub', text: "\u20a6825 / month" } },
-            { expectSelectorText: { selector: '[data-plan="yearly"] .tag', text: "Save 31%" } },
+            { expectSelectorText: { selector: '[data-plan="gold"] .price', text: "\u20a66,900" } },
+            { expectSelectorText: { selector: '[data-plan="platinum"] .price', text: "\u20a617,900" } },
           ],
         },
         {
-          name: "paywall — a premium account sees no cards and no feature list, only its plan",
+          name: "paywall — a Platinum account sees no cards and no feature list, only its plan",
           path: "/settings/premium",
           seed: folderSeed(3),
-          storage: TEST_PREMIUM.storage,
-          online: TEST_PREMIUM.online,
-          steps: [{ wait: 800 }, { expectText: "You're on Premium" }, { expectNoSelector: '[role="radiogroup"]' }, { expectNoText: "What Premium adds" }, { expectNoSelector: ".features" }],
+          storage: TEST_PLATINUM.storage,
+          online: TEST_PLATINUM.online,
+          steps: [{ wait: 800 }, { expectText: "You're on Platinum" }, { expectNoSelector: '[role="radiogroup"]' }, { expectNoText: "What Platinum adds" }, { expectNoSelector: ".features" }],
         },
         {
-          name: "cloud usage — buying Premium: the cloud numbers are asked again and show the premium limits; switching back shows the free ones",
+          name: "cloud usage — buying Gold: the cloud numbers are asked again and show Gold's limits; switching back shows the free ones",
           path: "/settings/premium",
           seed: folderSeed(3),
           storage: TEST_FREE.storage,
@@ -7049,12 +7132,12 @@ const SCENARIOS = [
           steps: [
             { wait: 900 },
             { expectSelectorText: { selector: '[data-usage="cloud-items"] .meter-value', text: "0 of 500" } },
-            { click: "Get Premium" },
+            { click: "Get Gold" },
             { clickSelector: ".confirm" },
             { wait: 1200 },
-            { expectText: "You're on Premium" },
-            { expectSelectorText: { selector: '[data-usage="cloud-items"] .meter-value', text: "0 of 5000" } },
-            { expectSelectorText: { selector: '[data-usage="cloud-space"] .meter-value', text: "0 B of 100 MB" } },
+            { expectText: "You're on Gold" },
+            { expectSelectorText: { selector: '[data-usage="cloud-items"] .meter-value', text: "0 of 2000" } },
+            { expectSelectorText: { selector: '[data-usage="cloud-space"] .meter-value', text: "0 B of 50 MB" } },
             { click: "Switch back to Free" },
             { clickSelector: ".confirm" },
             { wait: 1200 },
@@ -7065,32 +7148,33 @@ const SCENARIOS = [
       ]
     : [
         {
-          name: "premium — a build without test purchases: Not available yet, and nothing of the test purchase is in it",
+          name: "plans — a build without test purchases: Not available yet, and nothing of the test purchase is in it",
           path: "/settings/premium",
           seed: folderSeed(3),
           ...FREE_PHONE,
           steps: [
             { wait: 600 },
             { expectText: "You're on the free plan" },
-            { expectSelector: '[aria-label="Get Premium"][disabled]' },
+            { expectSelector: '[aria-label="Get a plan"][disabled]' },
             { expectText: "Not available yet" },
             { expectNoText: "Test mode" },
           ],
         },
       ]),
   {
-    name: "premium — signed out: asked to sign in, no buy button",
+    name: "plans — signed out: asked to sign in, no buy button",
     path: "/settings/premium",
     seed: folderSeed(3),
     steps: [
       { wait: 300 },
       { expectText: "You're on the free plan" },
-      { expectSelector: '[aria-label="Sign in to get Premium"]' },
-      { expectNoSelector: '[aria-label="Get Premium"]' },
-      // Round G3: the AI row of the table (free = the standard allowance, premium = 3x), built from LIMITS
+      { expectSelector: '[aria-label="Sign in to get a plan"]' },
+      { expectNoSelector: '[aria-label="Get Gold"]' },
+      // Round G3/G6: the AI row of the table (free = the standard allowance, Gold 2x, Platinum 4x), built from LIMITS
       { expectText: "AI credits" },
       { expectText: "Standard" },
-      { expectText: "3× as many" },
+      { expectText: "2× as many" },
+      { expectText: "4× as many" },
       // Round G4: the cloud rows of the table, and no "In the cloud" card (and no call to the server) when signed out
       { expectText: "Items in the cloud" },
       { expectText: "Cloud space" },
@@ -7098,7 +7182,7 @@ const SCENARIOS = [
     ],
   },
   {
-    name: "premium — usage: a full limit is shown as full (folders 5 of 5, pictures 10 of 10)",
+    name: "plans — usage: a full limit is shown as full (folders 5 of 5, pictures 10 of 10)",
     path: "/settings/premium",
     seed: folderSeed(5),
     storage: { "midnote:custom-themes": picturesSeed(10) },
@@ -7110,7 +7194,7 @@ const SCENARIOS = [
       { expectSelectorText: { selector: '[data-usage="tags"] .meter-value', text: "0 of 20" } },
     ],
   },
-  // ---- Round G4: "In the cloud" on the Premium screen (what the server holds, from midnote_cloud_usage) and the cloud-full message on sync
+  // ---- Round G4: "In the cloud" on the Plans screen (what the server holds, from midnote_cloud_usage) and the cloud-full message on sync
   {
     name: "cloud usage — free phone: items, space and pictures from the server, one call, and the phone's own notes said to be unlimited",
     path: "/settings/premium",
@@ -7131,16 +7215,29 @@ const SCENARIOS = [
     ],
   },
   {
-    name: "cloud usage — premium phone: the premium numbers",
+    name: "cloud usage — platinum phone: the platinum numbers",
     path: "/settings/premium",
     seed: folderSeed(3),
-    storage: PREMIUM_PHONE.storage,
-    online: { ...PREMIUM_PHONE.online, cloudUsage: { plan: "premium", items: { used: 147, max: 5000 }, bytes: { used: 1452000, max: 104857600 }, pictures: { used: 3, bytes: 612000 } } },
+    storage: PLATINUM_PHONE.storage,
+    online: { ...PLATINUM_PHONE.online, cloudUsage: { plan: "platinum", items: { used: 147, max: 5000 }, bytes: { used: 1452000, max: 157286400 }, pictures: { used: 3, bytes: 612000 } } },
     steps: [
       { wait: 900 },
       { expectSelectorText: { selector: '[data-usage="cloud-items"] .meter-value', text: "147 of 5000" } },
-      { expectSelectorText: { selector: '[data-usage="cloud-space"] .meter-value', text: "1.4 MB of 100 MB" } },
-      { expectSelectorText: { selector: '[data-usage="cloud-pictures"] .meter-value', text: "3 of 100" } },
+      { expectSelectorText: { selector: '[data-usage="cloud-space"] .meter-value', text: "1.4 MB of 150 MB" } },
+      { expectSelectorText: { selector: '[data-usage="cloud-pictures"] .meter-value', text: "3 of 150" } },
+    ],
+  },
+  {
+    name: "cloud usage — gold phone: the gold numbers",
+    path: "/settings/premium",
+    seed: folderSeed(3),
+    storage: GOLD_PHONE.storage,
+    online: { ...GOLD_PHONE.online, cloudUsage: { plan: "gold", items: { used: 147, max: 2000 }, bytes: { used: 1452000, max: 52428800 }, pictures: { used: 3, bytes: 612000 } } },
+    steps: [
+      { wait: 900 },
+      { expectSelectorText: { selector: '[data-usage="cloud-items"] .meter-value', text: "147 of 2000" } },
+      { expectSelectorText: { selector: '[data-usage="cloud-space"] .meter-value', text: "1.4 MB of 50 MB" } },
+      { expectSelectorText: { selector: '[data-usage="cloud-pictures"] .meter-value', text: "3 of 50" } },
     ],
   },
   {
@@ -7157,7 +7254,7 @@ const SCENARIOS = [
     ],
   },
   {
-    name: "cloud usage — an account over the limit (it came down from Premium) shows the real number, not a clipped one",
+    name: "cloud usage — an account over the limit (it came down from a paid plan) shows the real number, not a clipped one",
     path: "/settings/premium",
     seed: folderSeed(3),
     storage: FREE_PHONE.storage,
@@ -7202,7 +7299,7 @@ const SCENARIOS = [
     ],
   },
   {
-    name: "sync — a free account whose cloud is full: told so, with See Premium, and the phone keeps everything",
+    name: "sync — a free account whose cloud is full: told so, with See plans, and the phone keeps everything",
     path: "/settings/account",
     seed: [syncNote("n1", "A note", T_MID)],
     storage: FREE_PHONE.storage,
@@ -7212,28 +7309,36 @@ const SCENARIOS = [
       { click: "Sync now" },
       { wait: 1500 },
       { expectText: "Your cloud storage is full" },
-      { expectText: "See Premium" },
-      { click: "See Premium" },
+      { expectText: "See plans" },
+      { click: "See plans" },
       { wait: 700 },
       { expectText: "What each plan has" },
     ],
   },
   {
-    name: "sync — a premium account whose cloud is full: told so, no See Premium (there is nothing more to buy)",
+    name: "sync — a gold account whose cloud is full: told so, with See plans (Platinum has more)",
+    path: "/settings/account",
+    seed: [syncNote("n1", "A note", T_MID)],
+    storage: GOLD_PHONE.storage,
+    online: syncOnline({ rows: [], pushError: { status: 400, code: "54000", message: "entry limit reached for this plan (2000 items)" } }, "gold"),
+    steps: [{ wait: 900 }, { click: "Sync now" }, { wait: 1500 }, { expectText: "Your cloud storage is full" }, { expectText: "See plans" }],
+  },
+  {
+    name: "sync — a platinum account whose cloud is full: told so, no See plans (there is nothing more to buy)",
     path: "/settings/account",
     seed: [syncNote("n1", "A note", T_MID)],
     storage: SYNC_STORAGE_MANUAL,
     online: syncOnline({ rows: [], pushError: { status: 400, code: "54000", message: "storage limit reached for this plan" } }),
-    steps: [{ wait: 900 }, { click: "Sync now" }, { wait: 1500 }, { expectText: "Your cloud storage is full" }, { expectNoText: "See Premium" }],
+    steps: [{ wait: 900 }, { click: "Sync now" }, { wait: 1500 }, { expectText: "Your cloud storage is full" }, { expectNoText: "See plans" }],
   },
-  // ---- Round G5: the landing page header (Premium icon, red count on the cloud button, the logo's wave) and the paywall's plan cards
+  // ---- Round G5/G6: the landing page header (Plans icon, red count on the cloud button, the logo's wave) and the paywall's plan cards
   {
-    name: "header — the Premium icon next to the cloud button opens the Premium screen",
+    name: "header — the Plans icon next to the cloud button opens the Plans screen",
     path: "/",
     seed: [syncNote("n1", "A note", T_MID)],
     storage: FREE_PHONE.storage,
     online: FREE_PHONE.online,
-    steps: [{ wait: 500 }, { expectSelector: '[aria-label="Premium plans"]' }, { click: "Premium plans" }, { wait: 800 }, { expectText: "What each plan has" }],
+    steps: [{ wait: 500 }, { expectSelector: '[aria-label="Plans"]' }, { click: "Plans" }, { wait: 800 }, { expectText: "What each plan has" }],
   },
   {
     name: "header — the cloud button shows how many changes have not gone up, and says so to a screen reader",
@@ -7301,21 +7406,21 @@ const SCENARIOS = [
     online: FREE_PHONE.online,
     steps: [
       { wait: 700 },
-      { expectText: "Unlimited folders and tags" },
-      { expectText: "5,000 items in the cloud, synced automatically" },
-      { expectText: "3× the AI credits" },
-      { expectText: "Every export format" },
-      ...(PAYMENTS_TEST ? [] : [{ expectNoSelector: '[role="radiogroup"]' }, { expectNoText: "$24.99" }, { expectNoText: "Best value" }]),
+      { expectText: "25 folders and 100 tags" },
+      { expectText: "2,000 items in the cloud, synced automatically" },
+      { expectText: "2× the AI credits" },
+      { expectText: "Export as Plain text and Markdown" },
+      ...(PAYMENTS_TEST ? [] : [{ expectNoSelector: '[role="radiogroup"]' }, { expectNoText: "$7.99" }, { expectNoText: "Most popular" }]),
     ],
   },
   {
-    name: "premium — reachable from the Settings panel",
+    name: "plans — reachable from the Settings panel",
     path: "/",
     seed: SEED_ENTRIES,
-    steps: [{ click: "Open menu" }, { click: "Open settings" }, { wait: 300 }, { click: "Open Premium" }, { wait: 500 }, { expectText: "What each plan has" }, { expectText: "You're on the free plan" }],
+    steps: [{ click: "Open menu" }, { click: "Open settings" }, { wait: 300 }, { click: "Open Plans" }, { wait: 500 }, { expectText: "What each plan has" }, { expectText: "You're on the free plan" }],
   },
   {
-    name: "premium — a limit message has See Premium, and it opens the screen",
+    name: "plans — a limit message has See plans, and it opens the screen",
     path: "/settings/tags",
     seed: [smokeFolder("f-x", "X")],
     storage: { "midnote:known-tags": TAGS_20 },
@@ -7324,7 +7429,7 @@ const SCENARIOS = [
       { type: { label: "New shared tag", value: "Overflow" } },
       { click: "Add shared tag" },
       { expectText: "Tag limit reached" },
-      { click: "See Premium" },
+      { click: "See plans" },
       { wait: 600 },
       { expectText: "What each plan has" },
     ],

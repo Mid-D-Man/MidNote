@@ -1,4 +1,4 @@
-// Round G4 — how much the signed-in account keeps in the cloud, for Settings -> Premium ("In the cloud"). Asked only when that screen
+// Round G4 — how much the signed-in account keeps in the cloud, for Settings -> Plans ("In the cloud"). Asked only when that screen
 // opens (and after a plan change there): nothing here runs at startup or during a sync.
 // Writes state only from handlers and callbacks, never from an $effect.
 import { accountClient } from "$lib/stores/account.svelte";

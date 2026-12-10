@@ -106,7 +106,7 @@
   </h1>
 
   <div class="actions">
-    <Button variant="ghost" size="icon" class="premium-btn" aria-label="Premium plans" onclick={() => void goto("/settings/premium")}>
+    <Button variant="ghost" size="icon" class="premium-btn" aria-label="Plans" onclick={() => void goto("/settings/premium")}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill={planState.plan === "free" ? "none" : "currentColor"} stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
         <path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8z" />
       </svg>

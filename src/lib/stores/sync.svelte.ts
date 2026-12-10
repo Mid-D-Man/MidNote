@@ -26,7 +26,8 @@ import { onSettingsApplied, settingsNote, settingsSyncPrefs, syncSettings } from
 import { beginGlobalBusy, endGlobalBusy, setGlobalBusyLabel, setGlobalBusyProgress } from "$lib/stores/globalBusy.svelte";
 import { stampSetting } from "$lib/utils/settingsStamps";
 import { onSettingChanged } from "$lib/utils/settingsChanged";
-import { autoSyncAllowed, explainAutoSync, planState, refreshPlan, seePremium } from "$lib/stores/plan.svelte";
+import { autoSyncAllowed, explainAutoSync, planState, refreshPlan, seePlans } from "$lib/stores/plan.svelte";
+import { nextPlan } from "$lib/utils/plan";
 import { syncMedia } from "$lib/stores/mediaSync.svelte";
 import { describeMedia } from "$lib/utils/mediaSync";
 import { describeResult, describeRestore } from "$lib/online/syncMessages";
@@ -67,7 +68,7 @@ function loadAuto(): boolean {
 
 /**
  * Is automatic sync actually running? The person's choice AND a plan that has it (Round G1: the free plan syncs when the person
- * taps Sync now). The choice itself is kept as made, so a premium account that lapses and comes back finds it as it left it.
+ * taps Sync now). The choice itself is kept as made, so a paid account that lapses and comes back finds it as it left it.
  * Reactive: it reads the stored choice and the plan.
  */
 export function autoSyncOn(): boolean {
@@ -78,7 +79,7 @@ export function autoSyncOn(): boolean {
  *  Returns false when it was refused (the free plan can't switch it on); the person is told and nothing changes. */
 export function setAutoSync(on: boolean): boolean {
   if (on && !autoSyncAllowed()) {
-    breadcrumb("sync: automatic sync refused (needs premium)");
+    breadcrumb("sync: automatic sync refused (needs a paid plan)");
     explainAutoSync();
     return false;
   }
@@ -463,7 +464,7 @@ export function syncNow(opts: SyncNowOptions = {}): Promise<SyncOutcome> {
     refreshWaiting();
     // Round G4: a free account whose cloud is full is shown where more room is
     const cloudFull = result.quota || (result.status === "failed" && result.error?.kind === "quota");
-    if (toastWhenDone) pushToast({ title: d.title, description: d.description, ...(cloudFull && planState.plan === "free" ? { action: seePremium, durationMs: 6000 } : {}) });
+    if (toastWhenDone) pushToast({ title: d.title, description: d.description, ...(cloudFull && nextPlan(planState.plan) ? { action: seePlans, durationMs: 6000 } : {}) });
     breadcrumb(`sync: ${result.status} sent ${result.pushed}+${result.pushedPurges} got ${result.pulled}+${result.removed}`);
     return { status: result.status, result };
   })().finally(() => {

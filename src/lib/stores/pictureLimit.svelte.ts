@@ -1,4 +1,4 @@
-// Round G2 — the free plan's picture limit: pictures a person adds themselves (backgrounds and icons together; the app's own built-in
+// Round G2/G6 — the plan's picture limit (free 10, Gold 50, Platinum 150): pictures a person adds themselves (backgrounds and icons together; the app's own built-in
 // ones are not in these lists, so they never count). Only ADDING a new picture is stopped. Pictures that arrive from a backup or from the
 // cloud (restoreCustomTheme / restoreCustomIcon) are never refused, and nothing already here is removed or hidden.
 //
@@ -16,13 +16,13 @@ export function countPictures(): number {
 /** Add a background picture, unless the plan's picture limit is reached (then it throws the reason, which the pickers show). */
 export async function addThemeWithinPlan(file: File): Promise<CustomTheme> {
   const ok = checkNewPictureCount(countPictures());
-  if (!ok.ok) throw new Error(`${ok.message} Premium has more.`);
+  if (!ok.ok) throw new Error(ok.message);
   return addCustomTheme(file);
 }
 
 /** Add an icon picture, same rule. */
 export async function addIconWithinPlan(file: File): Promise<CustomIcon> {
   const ok = checkNewPictureCount(countPictures());
-  if (!ok.ok) throw new Error(`${ok.message} Premium has more.`);
+  if (!ok.ok) throw new Error(ok.message);
   return addCustomIcon(file);
 }

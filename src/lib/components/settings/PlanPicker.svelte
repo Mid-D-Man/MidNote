@@ -1,14 +1,17 @@
 <script lang="ts">
-  // Round G5 — the three plan cards on the paywall: 1 Month | Lifetime | 1 Year, the highlighted one in the middle, larger.
-  // One group of radio buttons: tapping a card selects it; the caller reads `selected`.
-  import type { BillingCard, BillingId } from "$lib/utils/pricing";
+  // Round G6 — the three plan cards on the paywall: Free | Gold | Platinum, the highlighted one (Gold) in the middle, larger.
+  // One group of radio buttons: tapping a card you can buy selects it; the caller reads `selected` and hears `onselect`.
+  // Free and the plan you already have are shown but cannot be chosen.
+  import type { PaidPlanId } from "$lib/utils/plan";
+  import type { TierCard } from "$lib/utils/pricing";
 
   interface Props {
-    cards: BillingCard[];
-    selected: BillingId;
+    cards: TierCard[];
+    selected: PaidPlanId;
+    onselect: (id: PaidPlanId) => void;
     disabled?: boolean;
   }
-  let { cards, selected = $bindable(), disabled = false }: Props = $props();
+  let { cards, selected, onselect, disabled = false }: Props = $props();
 </script>
 
 <div class="picker" role="radiogroup" aria-label="Choose a plan">
@@ -16,14 +19,15 @@
     <button
       type="button"
       class="card"
-      class:selected={selected === c.id}
+      class:selected={c.choosable && selected === c.id}
       class:hl={c.highlighted}
+      class:current={c.current}
       role="radio"
-      aria-checked={selected === c.id}
-      aria-label={`${c.label}, ${c.price}${c.tag ? `, ${c.tag}` : ""}`}
+      aria-checked={c.choosable && selected === c.id}
+      aria-label={`${c.label}, ${c.price}${c.tag ? `, ${c.tag}` : ""}${c.current ? ", your plan" : ""}`}
       data-plan={c.id}
-      {disabled}
-      onclick={() => (selected = c.id)}
+      disabled={disabled || !c.choosable}
+      onclick={() => c.id !== "free" && onselect(c.id)}
     >
       <span class="top">{c.label}</span>
       <span class="body">
@@ -64,8 +68,19 @@
       transform 0.16s ease;
   }
   .card:disabled {
-    opacity: 0.6;
     cursor: default;
+  }
+  /* shown but not for sale: Free, and the plan the person already has */
+  .card:disabled:not(.current) {
+    opacity: 0.6;
+  }
+  .card.current {
+    border-color: var(--accent-2);
+    opacity: 1;
+  }
+  .card.current .top {
+    color: var(--accent-2);
+    background: var(--accent-2-wash);
   }
   .card:focus-visible {
     outline: 2px solid var(--accent);
@@ -115,6 +130,10 @@
   }
   .card.hl .price {
     font-size: 20px;
+  }
+  .card.hl.current .top {
+    color: var(--accent-2);
+    background: var(--accent-2-wash);
   }
   .card.selected {
     border-color: var(--accent);

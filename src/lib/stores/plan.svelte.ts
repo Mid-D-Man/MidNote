@@ -1,6 +1,6 @@
-// Round G1 — the person's plan, as the rest of the app sees it, and the gates that use it. The rules (numbers, who gets what) are
-// in utils/plan.ts; the server holds the plan in `midnote_plans` (supabase/midnote-009-plans.sql), one row per account that is
-// not on the free plan. Nothing here takes payment: a row is put there by hand (that is how the developer's own account is
+// Round G1/G6 — the person's plan (Free, Gold, Platinum or Owner), as the rest of the app sees it, and the gates that use it. The rules
+// (numbers, who gets what) are in utils/plan.ts; the server holds the plan in `midnote_plans` (supabase/midnote-009-plans.sql, tiers in
+// 013), one row per account that is not on the free plan. Nothing here takes payment: a row is put there by hand (that is how the developer's own account is
 // "owner", with no payment).
 //
 // What the app does with it:
@@ -16,7 +16,7 @@ import { pushToast } from "$lib/stores/toast.svelte";
 import * as storage from "$lib/storage";
 import { SAMPLE_IDS } from "$lib/utils/sampleEntries";
 import { isSystemTag } from "$lib/utils/systemTags";
-import { canAdd, canExport, limitMessage, limitsFor, parsePlan, planLabel, type LimitKind, type PlanId } from "$lib/utils/plan";
+import { canAdd, canExport, limitMessage, limitsFor, nextPlan, parsePlan, planForAutoSync, planForFormat, planLabel, type LimitKind, type PlanId } from "$lib/utils/plan";
 import type { DocFormat } from "$lib/utils/export";
 
 const CACHE_KEY = "midnote:plan";
@@ -134,8 +134,8 @@ export function applyServerPlan(plan: PlanId): void {
   writeCache(id ? { userId: id, plan } : null);
 }
 
-/** The button on a limit message: "See Premium" opens the Premium screen. */
-export const seePremium = { label: "See Premium", run: () => void goto("/settings/premium") };
+/** The button on a limit message: "See plans" opens the Plans screen (its route is still /settings/premium). */
+export const seePlans = { label: "See plans", run: () => void goto("/settings/premium") };
 
 // ---------------------------------------------------------------------------------------------------- what the plan is, for the screens
 
@@ -143,7 +143,7 @@ export function currentPlan(): PlanId {
   return planState.plan;
 }
 
-/** "Free", "Premium" or "Owner" (Settings -> Account). Reactive. */
+/** "Free", "Gold", "Platinum" or "Owner" (Settings -> Account). Reactive. */
 export function currentPlanLabel(): string {
   return planLabel(planState.plan);
 }
@@ -167,7 +167,8 @@ export function countTags(): number {
 }
 
 function refuse(kind: LimitKind, limit: number): { ok: false; message: string } {
-  const message = `${limitMessage(kind, limit)} Premium has no limit.`;
+  // says what this plan has, and what the next one up has (nothing more is said to a plan with nothing above it)
+  const message = limitMessage(planState.plan, kind, limit);
   breadcrumb(`plan: ${kind} limit (${limit}) reached on the ${planState.plan} plan`);
   return { ok: false, message };
 }
@@ -188,7 +189,7 @@ export function allowNewTag(tag: string): boolean {
   if (known.notes.includes(tag) || known.todos.includes(tag) || known.boards.includes(tag)) return true;
   const r = canAdd(planState.plan, "tags", countTags());
   if (r.ok) return true;
-  pushToast({ title: "Tag limit reached", description: refuse("tags", r.limit).message, action: seePremium, durationMs: 6000 });
+  pushToast({ title: "Tag limit reached", description: refuse("tags", r.limit).message, ...(nextPlan(planState.plan) ? { action: seePlans } : {}), durationMs: 6000 });
   return false;
 }
 
@@ -205,9 +206,16 @@ export function autoSyncAllowed(): boolean {
 
 /** Said when someone tries to switch automatic sync on without the plan for it. */
 export function explainAutoSync(): void {
-  pushToast({ title: "Automatic sync is a premium feature", description: "Sync now works on the free plan.", action: seePremium, durationMs: 6000 });
+  const needs = planForAutoSync();
+  pushToast({ title: needs ? `Automatic sync needs ${planLabel(needs)}` : "Automatic sync isn't available", description: "Sync now works on the free plan.", action: seePlans, durationMs: 6000 });
 }
 
 export function exportAllowed(format: DocFormat): boolean {
   return canExport(planState.plan, format);
+}
+
+/** The plan name a format needs, for a row's badge and its message ("Gold" for Markdown, "Platinum" for Word and PDF). Reactive-free. */
+export function exportPlanLabel(format: DocFormat): string {
+  const needs = planForFormat(format);
+  return needs ? planLabel(needs) : "a plan";
 }

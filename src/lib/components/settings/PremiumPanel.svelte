@@ -1,9 +1,9 @@
 <script lang="ts">
-  // Settings -> Premium (Round G2). Where a person sees which plan they are on, how much of each limit they have used, what Premium
-  // adds, and gets it.
+  // Settings -> Plans (Round G2, tiers in G6). Where a person sees which plan they are on (Free, Gold, Platinum), how much of each limit
+  // they have used, what each plan has, and gets one. Gold and Platinum are permanent: pay once, keep it (no monthly option).
   //
   // How "getting it" works is not this screen's business: it asks the purchase provider (stores/purchase.svelte.ts). Today that is the
-  // TEST provider, which switches the account to Premium with NO payment (and only in a build made with test purchases, and only
+  // TEST provider, which switches the account to the chosen plan with NO payment (and only in a build made with test purchases, and only
   // while the server's own test switch is on). A build without it shows "Not available yet". When real payment exists a provider that
   // takes it replaces the test one; this screen does not change.
   //
@@ -19,18 +19,18 @@
   import { cloudUsageState, currentCloudUsage, refreshCloudUsage } from "$lib/stores/cloudUsage.svelte";
   import { syncStatus } from "$lib/stores/sync.svelte";
   import { formatWhen } from "$lib/online/syncMessages";
-  import { purchase, buyPremium, cancelPremium, currentProvider } from "$lib/stores/purchase.svelte";
-  import { ALWAYS_FREE, UNLIMITED, comparisonRows, limitsFor, premiumHighlights, spaceUsageText, usageText } from "$lib/utils/plan";
-  import { BILLING_HIGHLIGHT, billingCaption, billingCards, detectCurrency, type BillingId } from "$lib/utils/pricing";
+  import { purchase, buyPlan, cancelPlan, currentProvider } from "$lib/stores/purchase.svelte";
+  import { ALWAYS_FREE, TABLE_PLANS, UNLIMITED, comparisonRows, limitsFor, nextPlan, planHighlights, planLabel, spaceUsageText, usageText, type PaidPlanId } from "$lib/utils/plan";
+  import { defaultSelection, detectCurrency, tierCaption, tierCards } from "$lib/utils/pricing";
 
   let confirmBuy = $state(false);
   let confirmCancel = $state(false);
   let dialogOpen = $state(false);
   let dialogMode = $state<AuthMode>("signin");
 
-  // The paywall: three options, the one in the middle pre-selected. Prices are shown only where Premium can actually be got (a build
-  // without a purchase provider shows none); the currency follows the phone (naira for Nigeria, dollars otherwise).
-  let billing = $state<BillingId>(BILLING_HIGHLIGHT);
+  // The paywall: Free | Gold | Platinum, Gold in the middle and pre-selected. Prices are shown only where a plan can actually be got (a
+  // build without a purchase provider shows none); the currency follows the phone (naira for Nigeria, dollars otherwise). Someone who
+  // has Gold sees the Platinum card at the upgrade price.
   const locale = typeof navigator !== "undefined" && navigator.language ? navigator.language : "en";
   const timeZone = (() => {
     try {
@@ -39,24 +39,37 @@
       return undefined;
     }
   })();
-  const cards = billingCards(detectCurrency(locale, timeZone), locale);
-  const highlights = premiumHighlights();
+  const currency = detectCurrency(locale, timeZone);
 
   const plan = $derived(planState.plan);
   const provider = $derived(currentProvider());
   const limits = $derived(limitsFor(plan));
   const rows = comparisonRows();
+  const cards = $derived(tierCards(currency, plan, locale));
+  // the card the person tapped, when it can still be bought; otherwise the one the screen would pick
+  let picked = $state<PaidPlanId | null>(null);
+  const selected = $derived<PaidPlanId>(picked !== null && cards.some((c) => c.id === picked && c.choosable) ? picked : defaultSelection(cards));
+  const selectedLabel = $derived(planLabel(selected));
+  const highlights = $derived(planHighlights(selected));
+  // "Get Gold", or "Upgrade to Platinum" for someone who has Gold
+  const buyLabel = $derived(plan === "gold" ? `Upgrade to ${selectedLabel}` : `Get ${selectedLabel}`);
 
-  // signed in, on the free plan, and a way to buy exists in this build
-  const canChoose = $derived(account.signedIn && plan === "free" && provider.id !== "none");
+  // there is a plan above this one (Free has Gold and Platinum, Gold has Platinum)
+  const hasMore = $derived(nextPlan(plan) !== null);
+  // ...and the person is signed in and a way to buy exists in this build
+  const canChoose = $derived(account.signedIn && hasMore && provider.id !== "none");
+  // the table column that is the person's own (Owner has everything Platinum has)
+  const ownColumn = $derived(plan === "owner" ? "platinum" : plan);
 
-  const headline = $derived(plan === "owner" ? "Owner account" : plan === "premium" ? "You're on Premium" : "You're on the free plan");
+  const headline = $derived(plan === "owner" ? "Owner account" : plan === "free" ? "You're on the free plan" : `You're on ${planLabel(plan)}`);
   const subline = $derived(
     plan === "owner"
       ? "Everything is on. Nothing to buy."
-      : plan === "premium"
-        ? "Every limit below is lifted."
-        : "Premium lifts the limits below and adds automatic sync and more export formats.",
+      : plan === "platinum"
+        ? "The top plan: no folder or tag limit, and the most cloud space."
+        : plan === "gold"
+          ? "Platinum lifts the folder and tag limits and adds more cloud space and every export format."
+          : "Gold and Platinum lift the limits below and add automatic sync. Pay once, keep it.",
   );
 
   interface Meter {
@@ -95,10 +108,10 @@
 
   // a plan change here changes the limits: look again once it has gone through
   function buy(): void {
-    void buyPremium(billing).finally(() => void refreshCloudUsage());
+    void buyPlan(selected).finally(() => void refreshCloudUsage());
   }
   function cancel(): void {
-    void cancelPremium().finally(() => void refreshCloudUsage());
+    void cancelPlan().finally(() => void refreshCloudUsage());
   }
 </script>
 
@@ -151,8 +164,9 @@
     <h2 class="headline">{headline}</h2>
     <p class="sub">{subline}</p>
 
-    {#if plan === "free"}
-      <ul class="features" aria-label="What Premium adds">
+    <!-- what the plan above adds: shown to anyone who can still go up, signed in or not, with a way to buy or without -->
+    {#if hasMore}
+      <ul class="features" aria-label={`What ${selectedLabel} adds`}>
         {#each highlights as h (h.icon)}
           <li>
             <span class="chip" aria-hidden="true">{@render featureIcon(h.icon)}</span>
@@ -161,10 +175,10 @@
         {/each}
       </ul>
     {/if}
-
+    <!-- the cards with their prices: only where a plan can actually be got -->
     {#if canChoose}
-      <PlanPicker {cards} bind:selected={billing} disabled={purchase.busy} />
-      <p class="caption" role="status">{billingCaption(billing)}</p>
+      <PlanPicker {cards} {selected} onselect={(id) => (picked = id)} disabled={purchase.busy} />
+      <p class="caption" role="status">{tierCaption(selected, plan)}</p>
     {/if}
 
     {#if plan === "owner"}
@@ -172,20 +186,19 @@
     {:else if !account.signedIn}
       <Button
         class="cta-btn"
-        aria-label="Sign in to get Premium"
+        aria-label="Sign in to get a plan"
         onclick={() => {
           dialogMode = "signin";
           dialogOpen = true;
-        }}>Sign in to get Premium</Button
+        }}>Sign in to get a plan</Button
       >
-    {:else if plan === "premium"}
-      {#if provider.canCancel}
-        <Button variant="outline" class="cta-btn" aria-label="Switch back to Free" disabled={purchase.busy} onclick={() => (confirmCancel = true)}>Switch back to Free</Button>
-      {/if}
-    {:else if provider.id === "none"}
-      <Button class="cta-btn" aria-label="Get Premium" disabled>Not available yet</Button>
-    {:else}
-      <Button class="cta-btn" aria-label="Get Premium" disabled={purchase.busy} onclick={() => (confirmBuy = true)}>{purchase.busy ? "Working…" : "Get Premium"}</Button>
+    {:else if provider.id === "none" && nextPlan(plan) !== null}
+      <Button class="cta-btn" aria-label="Get a plan" disabled>Not available yet</Button>
+    {:else if nextPlan(plan) !== null}
+      <Button class="cta-btn" aria-label={buyLabel} disabled={purchase.busy} onclick={() => (confirmBuy = true)}>{purchase.busy ? "Working…" : buyLabel}</Button>
+    {/if}
+    {#if plan !== "owner" && plan !== "free" && account.signedIn && provider.canCancel}
+      <Button variant="outline" class="cta-btn" aria-label="Switch back to Free" disabled={purchase.busy} onclick={() => (confirmCancel = true)}>Switch back to Free</Button>
     {/if}
 
     {#if provider.notice && account.signedIn && plan !== "owner"}
@@ -219,23 +232,25 @@
     </section>
   {/if}
 
-  <section class="card" aria-label="Free and Premium compared">
+  <section class="card" aria-label="Free, Gold and Platinum compared">
     <h3 class="title">What each plan has</h3>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
             <th scope="col"><span class="sr">What</span></th>
-            <th scope="col" class:current={plan === "free"}>Free</th>
-            <th scope="col" class:current={plan !== "free"}>Premium</th>
+            {#each TABLE_PLANS as id (id)}
+              <th scope="col" class:current={ownColumn === id}>{planLabel(id)}</th>
+            {/each}
           </tr>
         </thead>
         <tbody>
           {#each rows as r (r.label)}
             <tr>
               <th scope="row">{r.label}</th>
-              <td class:current={plan === "free"}>{r.free}</td>
-              <td class:current={plan !== "free"}>{r.premium}</td>
+              {#each TABLE_PLANS as id (id)}
+                <td class:current={ownColumn === id}>{r[id]}</td>
+              {/each}
             </tr>
           {/each}
         </tbody>
@@ -247,9 +262,9 @@
 
 <ConfirmDialog
   bind:open={confirmBuy}
-  title="Get Premium?"
-  description={provider.confirmText}
-  confirmLabel="Get Premium"
+  title={plan === "gold" ? `Upgrade to ${selectedLabel}?` : `Get ${selectedLabel}?`}
+  description={provider.confirmText(selected)}
+  confirmLabel={buyLabel}
   onconfirm={buy}
 />
 <ConfirmDialog

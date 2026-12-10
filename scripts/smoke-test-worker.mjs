@@ -566,22 +566,24 @@ if (process.env.SMOKE_ONLINE) {
       return json(200, spec.plan ? [{ plan: spec.plan }] : []);
     }
     // Round G2: the test purchase. Like the real function: refused unless the server's test switch is on (spec.testPurchases = "on"),
-    // never changes an owner, and only "premium" / "free" are accepted. spec.testRpcStatus makes the function "missing" (404).
+    // never changes an owner, and only "gold" / "platinum" / "free" are accepted. spec.testRpcStatus makes the function "missing" (404).
     if (u.pathname === "/rest/v1/rpc/midnote_test_set_plan" && init.method === "POST") {
       if (spec.testRpcStatus) return json(spec.testRpcStatus, { code: "PGRST202", message: "function not found" });
       const want = JSON.parse(init.body || "{}").p_plan;
-      if (want !== "premium" && want !== "free") return json(200, { ok: false, error: "bad-plan" });
+      if (want !== "gold" && want !== "platinum" && want !== "free") return json(200, { ok: false, error: "bad-plan" });
       if (spec.testPurchases !== "on") return json(200, { ok: false, error: "test-mode-off" });
       if (spec.plan === "owner") return json(200, { ok: false, error: "owner", plan: "owner" });
-      spec.plan = want === "premium" ? "premium" : null;
+      spec.plan = want === "free" ? null : want;
       return json(200, { ok: true, plan: want });
     }
     // Round G4: what the account keeps in the cloud (midnote_cloud_usage). spec.cloudUsage is the answer; spec.usageStatus makes the
     // function fail instead (404 = the SQL has not been run yet).
     if (u.pathname === "/rest/v1/rpc/midnote_cloud_usage" && init.method === "POST") {
       if (spec.usageStatus) return json(spec.usageStatus, { code: spec.usageStatus === 404 ? "PGRST202" : "XX000", message: "fake server trouble" });
-      const premium = spec.plan === "premium" || spec.plan === "owner";
-      return json(200, spec.cloudUsage ?? { plan: spec.plan ?? "free", items: { used: 0, max: premium ? 5000 : 500 }, bytes: { used: 0, max: premium ? 104857600 : 10485760 }, pictures: { used: 0, bytes: 0 } });
+      // the limits of each plan, as supabase/midnote-013-tiers.sql gives them (midnote_cloud_limits)
+      const top = spec.plan === "platinum" || spec.plan === "owner";
+      const gold = spec.plan === "gold";
+      return json(200, spec.cloudUsage ?? { plan: spec.plan ?? "free", items: { used: 0, max: top ? 5000 : gold ? 2000 : 500 }, bytes: { used: 0, max: top ? 157286400 : gold ? 52428800 : 10485760 }, pictures: { used: 0, bytes: 0 } });
     }
     if (u.pathname === "/rest/v1/midnote_entries" && init.method === "GET") {
       if (spec.sync.status?.pull) return json(spec.sync.status.pull, { message: "fake server trouble" });
