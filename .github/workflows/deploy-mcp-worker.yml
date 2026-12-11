@@ -1,0 +1,134 @@
+# MidNote Claude connector (MCP server) -> Cloudflare Workers (FREE plan). Brought to u by MidManStudio
+#
+# Put this file in .github/workflows/ (the replacements pipeline cannot create workflow files, so add it by hand).
+# Run it from the Actions tab ("Run workflow"), or it runs when workers/midnote-mcp/** changes on main and the change was
+# pushed by a person (changes made by the replacements pipeline do not trigger other workflows - GitHub's rule - so after a
+# pipeline round, press "Run workflow" once).
+#
+# Repo secrets it needs: the SAME ones the AI Worker already uses, nothing new:
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SUPABASE_URL, SUPABASE_SECRET_KEY (the sb_secret_... key; it lives ONLY in the Worker)
+#
+# BEFORE the first run: run supabase/midnote-014-mcp.sql in the Supabase SQL editor (the smoke test below says so if you forgot).
+# NEVER add a payment card to this Cloudflare account and never switch it to Workers Paid.
+name: Deploy MCP Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "workers/midnote-mcp/**"
+      - ".github/workflows/deploy-mcp-worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-mcp-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The Worker's own tests first: nothing is deployed if they fail.
+      - name: Test the Worker
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/test-mcp-worker.mjs
+
+      # Looks at the settings WITHOUT ever printing a value.
+      - name: Check settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          def err(m):
+              print("::error::" + m); sys.exit(1)
+          missing = [n for n in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "SUPABASE_URL", "SUPABASE_SECRET_KEY") if not os.environ.get(n, "").strip()]
+          if missing:
+              err("Missing GitHub secret(s): " + ", ".join(missing) + ". See the comment at the top of this workflow.")
+          if not os.environ["SUPABASE_URL"].strip().startswith("https://"):
+              err("SUPABASE_URL must start with https://")
+          sec = os.environ["SUPABASE_SECRET_KEY"].strip()
+          if sec.startswith("sb_publishable_"):
+              err("SUPABASE_SECRET_KEY holds a publishable key. Put the SECRET key (sb_secret_...) there.")
+          if not (sec.startswith("sb_secret_") or sec.startswith("eyJ")):
+              err("SUPABASE_SECRET_KEY should start with sb_secret_ (or be the legacy service_role key).")
+          print("Settings look fine.")
+          PY
+
+      - name: Deploy the Worker
+        id: deploy
+        uses: cloudflare/wrangler-action@v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/midnote-mcp
+          secrets: |
+            SUPABASE_URL
+            SUPABASE_SECRET_KEY
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+
+      # Proves the front door is shut to strangers, that Supabase has the 014 functions, and tells you the URL to give Claude.
+      - name: Smoke test and show the URL
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
+          CMD_OUT: ${{ steps.deploy.outputs.command-output }}
+        run: |
+          URL="${DEPLOY_URL:-}"
+          if [ -z "$URL" ]; then
+            URL="$(printf '%s' "$CMD_OUT" | grep -oE 'https://[A-Za-z0-9._-]+\.workers\.dev' | head -1 || true)"
+          fi
+          URL="${URL%/}"
+          if [ -z "$URL" ]; then
+            echo "::warning::Deployed, but the URL was not found in the output. Open Cloudflare -> Workers & Pages -> midnote-mcp to read it."
+            exit 0
+          fi
+          echo "Worker URL: $URL"
+          code() { curl -s -o "${BODY:-/dev/null}" -w '%{http_code}' --max-time 20 "$@" || echo 000; }
+          # a brand-new Worker can take a minute or two to start answering
+          H=000
+          for attempt in $(seq 1 15); do
+            BODY=/tmp/health.txt H="$(code "$URL/health")"
+            [ "$H" = "200" ] && break
+            echo "attempt $attempt: /health -> $H (not live yet, waiting)"
+            sleep "${PROBE_SLEEP:-10}"
+          done
+          if [ "$H" != "200" ]; then
+            echo "::error::$URL/health never answered 200 (last: $H). If the answer is a Cloudflare page ('There is nothing here yet'): Cloudflare dashboard -> Workers & Pages -> midnote-mcp -> Settings -> Domains & Routes -> enable the workers.dev route."
+            exit 1
+          fi
+          grep -q '"configured":true' /tmp/health.txt || { echo "::error::/health says the Worker is not configured (a secret is missing or wrong)."; exit 1; }
+          PING='{"jsonrpc":"2.0","id":1,"method":"ping"}'
+          NOKEY="$(BODY="" code -X POST -H 'content-type: application/json' -d "$PING" "$URL/mcp")"
+          FAKE="mids_$(printf 'Z%.0s' $(seq 1 32))"
+          BADKEY="$(BODY=/tmp/bad.txt code -X POST -H 'content-type: application/json' -H "authorization: Bearer $FAKE" -d "$PING" "$URL/mcp")"
+          GETMCP="$(BODY="" code "$URL/mcp")"
+          echo "health=$H  no-key=$NOKEY  made-up-key=$BADKEY  GET=$GETMCP"
+          [ "$NOKEY" = "401" ] || { echo "::error::a request with no key was NOT refused with 401 (got $NOKEY)."; exit 1; }
+          if [ "$BADKEY" = "503" ]; then
+            echo "::error::A made-up key got 503: Supabase does not have the connector functions. Run supabase/midnote-014-mcp.sql in the Supabase SQL editor, then run this workflow again."
+            exit 1
+          fi
+          [ "$BADKEY" = "401" ] || { echo "::error::a made-up key was NOT refused with 401 (got $BADKEY)."; exit 1; }
+          [ "$GETMCP" = "405" ] || { echo "::error::GET /mcp should answer 405 (got $GETMCP)."; exit 1; }
+          {
+            echo "### MidNote Claude connector is live"
+            echo ""
+            echo "Connector URL to give Claude: \`$URL/mcp\`"
+            echo ""
+            echo "Claude -> Customize -> Connectors -> Add custom connector: that URL, sign-in 'No sign-in', and under Request headers add the header \`x-api-key\` (or \`authorization\` with the value \`Bearer <your key>\`) with your mids_ key."
+            echo ""
+            echo "Strangers are refused (401). Free-plan reminder: never add a card to this Cloudflare account."
+          } >> "$GITHUB_STEP_SUMMARY"
