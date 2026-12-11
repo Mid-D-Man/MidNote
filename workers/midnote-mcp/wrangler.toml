@@ -1,0 +1,17 @@
+# MidNote Claude connector (an MCP server on a Cloudflare Worker). Deployed by .github/workflows/deploy-mcp-worker.yml.
+# Stay on the FREE Workers plan (no card). It holds no data: every call carries a MidManStudio key and goes straight to
+# Supabase through the midnote_mcp_* functions (supabase/midnote-014-mcp.sql).
+name = "midnote-mcp"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# Never log notes or answers: logging stays off.
+[observability]
+enabled = false
+
+# Secrets (set by the deploy workflow, never in this file):
+#   SUPABASE_URL, SUPABASE_SECRET_KEY        (the same two the AI Worker uses)
+# Optional plain variables:
+#   MCP_ENABLED = "off"                      -> instant kill switch (every call answers 503)
+#   ALLOWED_ORIGINS = "https://claude.ai,..." -> browser origins allowed (default: claude.ai / claude.com). Claude's own servers send none.
