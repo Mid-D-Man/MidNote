@@ -1,6 +1,29 @@
-// The five tools Claude sees. Every one goes through a midnote_mcp_* function that checks the key itself, so even a bug here cannot
-// show or change anything the key's owner could not.
-import { buildNote, buildTodo, MADE_BY_AI_TAG, NOTE_TEXT_MAX, STEPS_MAX, TITLE_MAX, type StepInput } from "./entry";
+// The tools Claude sees. Every one goes through a midnote_mcp_* function that checks the key itself, so even a bug here cannot
+// show or change anything the key's owner could not. A key has scopes: read, create, update (change what exists), delete (move to
+// the Trash and back). A key is only ever shown the tools its scopes allow.
+import {
+  buildBoard,
+  buildNote,
+  buildTodo,
+  changeBoard,
+  cleanTitle,
+  EDGES_MAX,
+  MADE_BY_AI_TAG,
+  NODE_BODY_MAX,
+  NODE_LABEL_MAX,
+  NODES_MAX,
+  noteHtml,
+  NOTE_TEXT_MAX,
+  replaceSteps,
+  splitVersion,
+  STEPS_MAX,
+  TITLE_MAX,
+  withVersion,
+  type BoardChange,
+  type LinkInput,
+  type NodeInput,
+  type StepInput,
+} from "./entry";
 import { formatEntry, formatList, formatOverview, storedType } from "./format";
 import { rpc, StoreError, type FetchFn, type StoreEnv } from "./store";
 
@@ -35,13 +58,52 @@ export interface ToolDef {
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
 }
 
+type Scope = "read" | "create" | "update" | "delete";
+
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const CREATES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const OVERWRITES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+const RESTORES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 const FOLDER_ID = { type: "string", description: "Id of the folder to put it in (see overview). Leave out for the top level." };
 const TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "Tags to put on it. Only tags the person already uses are kept; the 'AI Generated' tag is always added." };
+const ENTRY_ID = { type: "string", description: "The entry id (from list_entries)." };
+const VERSION = { type: "string", description: "The entry's 'Updated' value exactly as get_entry showed it. The change is refused if the entry changed since you read it." };
+const CHANGE_FOLDER = { type: "string", description: "Move it into this folder (id from overview), or 'root' for the top level. Leave out to keep it where it is." };
+const CHANGE_TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "The COMPLETE list of tags it should have afterwards (resend the ones it keeps). Only tags the person already uses are kept; 'AI Generated' is always added. Leave out to keep the tags." };
+const STEP_ITEMS = {
+  type: "object",
+  properties: {
+    title: { type: "string", description: "The step." },
+    details: { type: "string", description: "Optional extra detail for the step." },
+    done: { type: "boolean", description: "True if done." },
+  },
+  required: ["title"],
+  additionalProperties: false,
+};
+const NODE_ITEMS = {
+  type: "object",
+  properties: {
+    key: { type: "string", description: "A short name for this node, unique in this call. Used only to draw links; it is not stored." },
+    label: { type: "string", maxLength: NODE_LABEL_MAX, description: "The node's title." },
+    body: { type: "string", maxLength: NODE_BODY_MAX, description: "Optional longer text under the title." },
+  },
+  required: ["key", "label"],
+  additionalProperties: false,
+};
+const LINK_ITEMS = {
+  type: "object",
+  properties: {
+    from: { type: "string", description: "Key of the node the arrow starts at." },
+    to: { type: "string", description: "Key of the node the arrow points at." },
+    label: { type: "string", description: "Optional words on the line (e.g. 'blocks')." },
+    directed: { type: "boolean", description: "False for a plain line without an arrowhead (default true: an arrow)." },
+  },
+  required: ["from", "to"],
+  additionalProperties: false,
+};
 
-const TOOLS: Array<ToolDef & { needs: "read" | "create" }> = [
+const TOOLS: Array<ToolDef & { needs: Scope }> = [
   {
     needs: "read",
     name: "overview",
@@ -74,19 +136,20 @@ const TOOLS: Array<ToolDef & { needs: "read" | "create" }> = [
     needs: "read",
     name: "get_entry",
     title: "Read one entry",
-    description: "The full content of one note, todo, board or folder by id: text (all pages), steps with their done state, or nodes and connections, plus tags, folder and comments. A locked entry has no readable content.",
-    inputSchema: { type: "object", properties: { id: { type: "string", description: "The entry id (from list_entries)." } }, required: ["id"], additionalProperties: false },
+    description: "The full content of one note, todo, board or folder by id: text (all pages), steps with their done state, or nodes (with their ids) and connections, plus tags, folder and comments. A locked entry has no readable content. Its 'Updated' value is what the update and delete tools want as expected_version.",
+    inputSchema: { type: "object", properties: { id: ENTRY_ID }, required: ["id"], additionalProperties: false },
     annotations: READ_ONLY,
   },
   {
     needs: "create",
     name: "create_note",
     title: "Create a note",
-    description: "Make a NEW note. It cannot change or delete anything that exists. Write the content as plain text or light Markdown (**bold**, *italic*, - lists, 1. lists, # headings become bold lines). It reaches the phone the next time MidNote syncs and carries the 'AI Generated' tag.",
+    description:
+      "Make a NEW note. The person's rules apply: a note is never duplicated (if a note with this name already exists this is refused: change that one with update_note instead), and the name carries a version number, which is added for you ('Plan' becomes 'Plan v1'). Write the content as plain text or light Markdown (**bold**, *italic*, - lists, 1. lists, # headings become bold lines). It reaches the phone the next time MidNote syncs and carries the 'AI Generated' tag.",
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", maxLength: TITLE_MAX, description: "The note's title." },
+        title: { type: "string", maxLength: TITLE_MAX, description: "The note's title (a version number is added)." },
         content: { type: "string", maxLength: NOTE_TEXT_MAX, description: "The note's text." },
         folder_id: FOLDER_ID,
         tags: TAGS,
@@ -100,26 +163,12 @@ const TOOLS: Array<ToolDef & { needs: "read" | "create" }> = [
     needs: "create",
     name: "create_todo",
     title: "Create a todo",
-    description: "Make a NEW todo with steps. It cannot change or delete anything that exists. It reaches the phone the next time MidNote syncs and carries the 'AI Generated' tag.",
+    description: "Make a NEW todo with steps. It reaches the phone the next time MidNote syncs and carries the 'AI Generated' tag.",
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string", maxLength: TITLE_MAX, description: "The todo's title." },
-        steps: {
-          type: "array",
-          maxItems: STEPS_MAX,
-          items: {
-            type: "object",
-            properties: {
-              title: { type: "string", description: "The step." },
-              details: { type: "string", description: "Optional extra detail for the step." },
-              done: { type: "boolean", description: "True if already done (default false)." },
-            },
-            required: ["title"],
-            additionalProperties: false,
-          },
-          description: "The steps, in order.",
-        },
+        steps: { type: "array", maxItems: STEPS_MAX, items: STEP_ITEMS, description: "The steps, in order." },
         folder_id: FOLDER_ID,
         tags: TAGS,
       },
@@ -128,15 +177,128 @@ const TOOLS: Array<ToolDef & { needs: "read" | "create" }> = [
     },
     annotations: CREATES,
   },
+  {
+    needs: "create",
+    name: "create_board",
+    title: "Create a board",
+    description:
+      "Make a NEW board: nodes (ideas) joined by arrows. Give the nodes and the links between them by key; you never give positions, the app's own layout places them (arrows run top to bottom). It reaches the phone the next time MidNote syncs and carries the 'AI Generated' tag.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", maxLength: TITLE_MAX, description: "The board's title." },
+        nodes: { type: "array", minItems: 1, maxItems: NODES_MAX, items: NODE_ITEMS, description: "The nodes." },
+        links: { type: "array", maxItems: EDGES_MAX, items: LINK_ITEMS, description: "The arrows between nodes, by their keys." },
+        folder_id: FOLDER_ID,
+        tags: TAGS,
+      },
+      required: ["title", "nodes"],
+      additionalProperties: false,
+    },
+    annotations: CREATES,
+  },
+  {
+    needs: "update",
+    name: "update_note",
+    title: "Change a note (new version)",
+    description:
+      "Override an existing note with new content instead of making a new note (the person's rule). When the title or text changes, the version in the name goes up by one ('Plan v2' becomes 'Plan v3'; a name with no version counts as v1). Read the note with get_entry first and pass its 'Updated' value as expected_version. The whole text is replaced, so send the complete new text. A note with several pages must be edited on the phone. Only the cloud copy changes: if the person edited this note on the phone and has not synced yet, that edit can be lost, so when in doubt ask them to sync first. The change reaches the phone on its next sync.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        expected_version: VERSION,
+        title: { type: "string", maxLength: TITLE_MAX, description: "A new name (leave out the version, it is set for you). Leave out to keep the name." },
+        content: { type: "string", maxLength: NOTE_TEXT_MAX, description: "The complete new text (plain text or light Markdown). Leave out to keep the text." },
+        folder_id: CHANGE_FOLDER,
+        tags: CHANGE_TAGS,
+      },
+      required: ["id", "expected_version"],
+      additionalProperties: false,
+    },
+    annotations: OVERWRITES,
+  },
+  {
+    needs: "update",
+    name: "update_todo",
+    title: "Change a todo",
+    description:
+      "Change an existing todo. 'steps' REPLACES the whole list: send every step you want to keep (a step whose title already exists keeps its place, details and done state unless you give new ones). Read it with get_entry first and pass its 'Updated' value as expected_version. Only the cloud copy changes: an unsynced edit made on the phone can be lost, so when in doubt ask the person to sync first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        expected_version: VERSION,
+        title: { type: "string", maxLength: TITLE_MAX, description: "A new title. Leave out to keep it." },
+        steps: { type: "array", minItems: 1, maxItems: STEPS_MAX, items: STEP_ITEMS, description: "The complete new list of steps, in order. Leave out to keep the steps." },
+        folder_id: CHANGE_FOLDER,
+        tags: CHANGE_TAGS,
+      },
+      required: ["id", "expected_version"],
+      additionalProperties: false,
+    },
+    annotations: OVERWRITES,
+  },
+  {
+    needs: "update",
+    name: "update_board",
+    title: "Change a board",
+    description:
+      "Change an existing board without disturbing how the person arranged it: add nodes (placed below the existing ones) and links, edit or remove nodes by id (get_entry lists the node ids; removing a node removes its links). New links may join new nodes (by key) or existing ones (by id). Read the board with get_entry first and pass its 'Updated' value as expected_version. Only the cloud copy changes: an unsynced edit made on the phone can be lost, so when in doubt ask the person to sync first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        expected_version: VERSION,
+        title: { type: "string", maxLength: TITLE_MAX, description: "A new title. Leave out to keep it." },
+        add_nodes: { type: "array", maxItems: NODES_MAX, items: NODE_ITEMS, description: "New nodes." },
+        add_links: { type: "array", maxItems: EDGES_MAX, items: LINK_ITEMS, description: "New arrows. 'from' and 'to' are the key of a new node or the id of an existing one." },
+        edit_nodes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { id: { type: "string", description: "Id of the existing node." }, label: { type: "string", maxLength: NODE_LABEL_MAX }, body: { type: ["string", "null"], maxLength: NODE_BODY_MAX, description: "New text under the title; null clears it." } },
+            required: ["id"],
+            additionalProperties: false,
+          },
+          description: "Change the title or text of existing nodes.",
+        },
+        remove_nodes: { type: "array", items: { type: "string" }, description: "Ids of nodes to remove (their links go too)." },
+        folder_id: CHANGE_FOLDER,
+        tags: CHANGE_TAGS,
+      },
+      required: ["id", "expected_version"],
+      additionalProperties: false,
+    },
+    annotations: OVERWRITES,
+  },
+  {
+    needs: "delete",
+    name: "delete_entry",
+    title: "Move an entry to the Trash",
+    description:
+      "Move a note, todo or board to the Trash. Nothing is deleted for good: the person (or restore_entry) can bring it back. Folders cannot be deleted here. Read it with get_entry first and pass its 'Updated' value as expected_version.",
+    inputSchema: { type: "object", properties: { id: ENTRY_ID, expected_version: VERSION }, required: ["id", "expected_version"], additionalProperties: false },
+    annotations: OVERWRITES,
+  },
+  {
+    needs: "delete",
+    name: "restore_entry",
+    title: "Bring an entry back from the Trash",
+    description: "Take a note, todo or board out of the Trash. Pass its 'Updated' value (from get_entry) as expected_version.",
+    inputSchema: { type: "object", properties: { id: ENTRY_ID, expected_version: VERSION }, required: ["id", "expected_version"], additionalProperties: false },
+    annotations: RESTORES,
+  },
 ];
 
-/** The tools this key may see: a read-only key never learns that creating exists. */
+/** The tools this key may see: a key never learns that a tool outside its scopes exists. */
 export function toolList(scopes: string[]): ToolDef[] {
   return TOOLS.filter((t) => scopes.includes(t.needs)).map(({ needs: _needs, ...def }) => def);
 }
 
 const fail = (text: string): ToolResult => ({ text, isError: true });
 const ok = (text: string): ToolResult => ({ text, isError: false });
+const isResult = (v: unknown): v is ToolResult => !!v && typeof v === "object" && "isError" in (v as object);
 
 function checked(r: any): any {
   if (r && r.ok === false && r.error === "unauthorized") throw new Unauthorized();
@@ -148,6 +310,7 @@ async function call(ctx: ToolContext, fn: string, args: Record<string, unknown>)
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const asStr = (v: unknown): string => (typeof v === "string" ? v : "");
 
 function optStr(v: unknown, field: string, max: number): string | undefined | { error: string } {
   if (v === undefined || v === null) return undefined;
@@ -164,10 +327,151 @@ function optInt(v: unknown, field: string, min: number, max: number): number | u
 
 const isErr = (v: unknown): v is { error: string } => isObj(v) && typeof v.error === "string";
 
+const ensureAi = (tags: string[]) => (tags.includes(MADE_BY_AI_TAG) ? tags : [...tags, MADE_BY_AI_TAG]);
+const tagsOf = (e: any): string[] => (Array.isArray(e?.tags) ? e.tags.filter((t: unknown): t is string => typeof t === "string") : []);
+
+// ---------------------------------------------------------------------------------------------------- shared steps
+
+interface Where {
+  /** undefined = leave where it is (changes) / top level (new) */
+  parentId: string | null | undefined;
+  /** the person's tags to keep; undefined = not given */
+  tags: string[] | undefined;
+  ignored: string[];
+}
+
+/** The folder_id and tags of a request, checked against what the person really has (folders must exist, only tags in use are kept). */
+async function resolveWhere(ctx: ToolContext, folderArg: unknown, tagsArg: unknown, forNew: boolean): Promise<Where | ToolResult> {
+  if (tagsArg !== undefined && (!Array.isArray(tagsArg) || tagsArg.length > 10 || tagsArg.some((t) => typeof t !== "string"))) return fail("tags must be a list of up to 10 tag names.");
+  const folder = optStr(folderArg, "folder_id", 128);
+  if (isErr(folder)) return fail(folder.error);
+  const o = await call(ctx, "midnote_mcp_overview", {});
+  let parentId: string | null | undefined = forNew ? null : undefined;
+  if (typeof folder === "string" && folder.trim()) {
+    if (folder.trim() === "root") parentId = null;
+    else {
+      const f = (Array.isArray(o?.folders) ? o.folders : []).find((x: any) => x?.id === folder.trim());
+      if (!f) return fail("folder_id is not a folder of this account. Use overview to see the folders and their ids.");
+      parentId = f.id;
+    }
+  }
+  const known: string[] = (Array.isArray(o?.tags) ? o.tags : []).map((t: any) => String(t?.name ?? ""));
+  const keep: string[] = [];
+  const ignored: string[] = [];
+  for (const t of (tagsArg as string[] | undefined) ?? []) {
+    const hit = known.find((k) => k.toLowerCase() === t.trim().toLowerCase());
+    if (hit && hit !== MADE_BY_AI_TAG && !keep.includes(hit)) keep.push(hit);
+    else if (!hit && t.trim()) ignored.push(t.trim());
+  }
+  return { parentId, tags: tagsArg === undefined ? undefined : keep, ignored };
+}
+
+const sameSecond = (a: string, b: string) => {
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  return !Number.isNaN(x) && !Number.isNaN(y) && Math.floor(x / 1000) === Math.floor(y / 1000);
+};
+
+/** The entry to change, with every refusal that can be made before asking the database (the database checks all of them again). */
+async function loadForChange(ctx: ToolContext, a: Record<string, unknown>, want: "regular" | "todo" | "board" | "any", mode: "change" | "trash" | "restore"): Promise<{ cur: any; id: string; expected: string } | ToolResult> {
+  if (typeof a.id !== "string" || !a.id.trim() || a.id.length > 128) return fail("id is required: the entry id from list_entries.");
+  if (typeof a.expected_version !== "string" || !a.expected_version.trim() || a.expected_version.length > 40) return fail("expected_version is required: the entry's 'Updated' value from get_entry, so a change never overwrites something newer.");
+  const id = a.id.trim();
+  const cur = await call(ctx, "midnote_mcp_get", { p_id: id });
+  if (!cur?.found) return fail("No entry with that id. It may be deleted, or not synced from the phone yet.");
+  const type = String(cur.type);
+  if (want === "any" ? !["regular", "todo", "board"].includes(type) : type !== want) {
+    return fail(type === "folder" ? "Folders cannot be changed or deleted here." : `That entry is a ${type === "regular" ? "note" : type}, not a ${want === "regular" ? "note" : want}. Use the tool for its own kind.`);
+  }
+  const e = cur.entry ?? {};
+  if (e.encrypted === true) return fail("This entry is locked, so its content cannot be changed here.");
+  const trashed = asStr(e.deletedAt) !== "";
+  if (mode === "restore" && !trashed) return fail("That entry is not in the Trash.");
+  if (mode !== "restore" && trashed) return fail(mode === "trash" ? "That entry is already in the Trash." : "That entry is in the Trash. Bring it back with restore_entry first.");
+  if (!sameSecond(String(cur.lastModified), a.expected_version)) {
+    return fail(`This entry changed after you read it (its 'Updated' is now ${String(cur.lastModified)}). Read it again with get_entry and redo the change from what it says now.`);
+  }
+  return { cur, id, expected: String(cur.lastModified) };
+}
+
+/** Ask the database to make the change; its reply (or refusal) becomes the tool's answer. */
+async function modify(ctx: ToolContext, id: string, expected: string, action: "update" | "trash" | "restore", changes: Record<string, unknown>): Promise<{ lastModified: string } | ToolResult> {
+  const r = await call(ctx, "midnote_mcp_modify", { p_id: id, p_expected: expected, p_action: action, p_changes: changes });
+  if (r?.ok === true) return { lastModified: String(r.lastModified ?? "") };
+  switch (r?.error) {
+    case "conflict":
+      return fail(`This entry changed while you were working on it (its 'Updated' is now ${String(r.lastModified ?? "later")}). Nothing was changed. Read it again with get_entry and redo the change.`);
+    case "not-found":
+      return fail("No entry with that id. It may be deleted, or not synced from the phone yet.");
+    case "locked":
+    case "encrypted":
+      return fail("This entry is locked or encrypted, so it cannot be changed here.");
+    case "trashed":
+      return fail(action === "update" ? "That entry is in the Trash. Bring it back with restore_entry first." : "That entry is already in the Trash.");
+    case "not-trashed":
+      return fail("That entry is not in the Trash.");
+    case "bad-type":
+      return fail("Only notes, todos and boards can be changed here.");
+    case "cloud-full":
+      return fail("MidNote's cloud storage is full for this plan, so nothing was changed. Free some space (or upgrade the plan) and try again.");
+    case "rate-limited":
+      return fail("Too many changes were made through this key in the last hour (the limit is 60). Try again later.");
+    case "not-applied":
+      return fail("Nothing was changed: the cloud holds a newer copy than the one you read. Read it again with get_entry.");
+    case "bad-changes":
+      return fail("The change was not accepted (something in it is the wrong shape or too big).");
+    default:
+      return fail("The change could not be made.");
+  }
+}
+
+const KINDS: Record<string, string> = { regular: "note", todo: "todo", board: "board" };
+
+function parseSteps(v: unknown, required: boolean): StepInput[] | ToolResult | undefined {
+  if (v === undefined) return required ? fail("steps is required: a list of at least one step.") : undefined;
+  if (!Array.isArray(v) || v.length === 0) return fail("steps must be a list of at least one step.");
+  if (v.length > STEPS_MAX) return fail(`Too many steps (max ${STEPS_MAX}).`);
+  const out: StepInput[] = [];
+  for (const s of v) {
+    if (!isObj(s) || typeof s.title !== "string" || !s.title.trim()) return fail("Every step needs a title.");
+    out.push({ title: s.title, details: typeof s.details === "string" ? s.details : undefined, done: typeof s.done === "boolean" ? s.done : undefined });
+  }
+  return out;
+}
+
+function parseNodes(v: unknown): NodeInput[] | ToolResult {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return fail("nodes must be a list.");
+  if (v.length > NODES_MAX) return fail(`Too many nodes (max ${NODES_MAX}).`);
+  const out: NodeInput[] = [];
+  for (const n of v) {
+    if (!isObj(n) || typeof n.key !== "string" || !n.key.trim() || typeof n.label !== "string" || !n.label.trim()) return fail("Every node needs a key and a label.");
+    if (n.label.length > NODE_LABEL_MAX || (typeof n.body === "string" && n.body.length > NODE_BODY_MAX)) return fail(`A node's label is at most ${NODE_LABEL_MAX} characters and its body ${NODE_BODY_MAX}.`);
+    out.push({ key: n.key.trim(), label: n.label, body: typeof n.body === "string" ? n.body : undefined });
+  }
+  return out;
+}
+
+function parseLinks(v: unknown): LinkInput[] | ToolResult {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return fail("links must be a list.");
+  if (v.length > EDGES_MAX) return fail(`Too many links (max ${EDGES_MAX}).`);
+  const out: LinkInput[] = [];
+  for (const l of v) {
+    if (!isObj(l) || typeof l.from !== "string" || !l.from.trim() || typeof l.to !== "string" || !l.to.trim()) return fail("Every link needs 'from' and 'to'.");
+    out.push({ from: l.from.trim(), to: l.to.trim(), label: typeof l.label === "string" ? l.label : undefined, directed: typeof l.directed === "boolean" ? l.directed : undefined });
+  }
+  return out;
+}
+
+const synced = "It reaches the phone the next time MidNote syncs.";
+
 export async function callTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult | null> {
   const def = TOOLS.find((t) => t.name === name);
   if (!def) return null;
-  if (!ctx.scopes.includes(def.needs)) return fail(def.needs === "create" ? "This key is read-only: it cannot create anything." : "This key cannot read.");
+  if (!ctx.scopes.includes(def.needs)) {
+    return fail(def.needs === "read" ? "This key cannot read." : `This key is not allowed to ${def.needs === "create" ? "create anything" : def.needs === "update" ? "change anything" : "delete anything"}.`);
+  }
   const a = isObj(args) ? args : {};
 
   try {
@@ -217,58 +521,198 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
       }
 
       case "create_note":
-      case "create_todo": {
+      case "create_todo":
+      case "create_board": {
         const title = typeof a.title === "string" ? a.title.trim() : "";
         if (!title) return fail("title is required.");
         if (title.length > TITLE_MAX) return fail(`title is too long (max ${TITLE_MAX} characters).`);
         let steps: StepInput[] = [];
         let text = "";
+        let nodes: NodeInput[] = [];
+        let links: LinkInput[] = [];
         if (name === "create_note") {
           if (typeof a.content !== "string") return fail("content is required (the note's text).");
           if (a.content.length > NOTE_TEXT_MAX) return fail(`content is too long (max ${NOTE_TEXT_MAX} characters).`);
           text = a.content;
+        } else if (name === "create_todo") {
+          const s = parseSteps(a.steps, true);
+          if (isResult(s)) return s;
+          steps = s ?? [];
         } else {
-          if (!Array.isArray(a.steps) || a.steps.length === 0) return fail("steps is required: a list of at least one step.");
-          if (a.steps.length > STEPS_MAX) return fail(`Too many steps (max ${STEPS_MAX}).`);
-          for (const s of a.steps) {
-            if (!isObj(s) || typeof s.title !== "string" || !s.title.trim()) return fail("Every step needs a title.");
-            steps.push({ title: s.title, details: typeof s.details === "string" ? s.details : undefined, done: s.done === true });
-          }
+          const n = parseNodes(a.nodes);
+          if (isResult(n)) return n;
+          if (n.length === 0) return fail("nodes is required: at least one node.");
+          const l = parseLinks(a.links);
+          if (isResult(l)) return l;
+          nodes = n;
+          links = l;
         }
-        if (a.tags !== undefined && (!Array.isArray(a.tags) || a.tags.length > 10 || a.tags.some((t) => typeof t !== "string"))) return fail("tags must be a list of up to 10 tag names.");
-        const folderArg = optStr(a.folder_id, "folder_id", 128);
-        if (isErr(folderArg)) return fail(folderArg.error);
+        const where = await resolveWhere(ctx, a.folder_id, a.tags, true);
+        if (isResult(where)) return where;
 
-        // what exists: the folders (a folder_id must be one of them) and the tags (only ones already in use are kept)
-        const o = await call(ctx, "midnote_mcp_overview", {});
-        let parentId: string | null = null;
-        if (typeof folderArg === "string" && folderArg.trim() && folderArg.trim() !== "root") {
-          const f = (Array.isArray(o?.folders) ? o.folders : []).find((x: any) => x?.id === folderArg.trim());
-          if (!f) return fail("folder_id is not a folder of this account. Use overview to see the folders and their ids.");
-          parentId = f.id;
-        }
-        const known: string[] = (Array.isArray(o?.tags) ? o.tags : []).map((t: any) => String(t?.name ?? ""));
-        const keep: string[] = [];
-        const ignored: string[] = [];
-        for (const t of (a.tags as string[] | undefined) ?? []) {
-          const hit = known.find((k) => k.toLowerCase() === t.trim().toLowerCase());
-          if (hit && hit !== MADE_BY_AI_TAG && !keep.includes(hit)) keep.push(hit);
-          else if (!hit && t.trim()) ignored.push(t.trim());
+        // the person's rules for notes: never a duplicate, and a version number in the name
+        let entryTitle = title;
+        if (name === "create_note") {
+          const { base, n } = splitVersion(title);
+          const found = await call(ctx, "midnote_mcp_find_notes", { p_base: base });
+          const items: any[] = Array.isArray(found?.items) ? found.items : [];
+          if (items.length) {
+            const list = items.map((i) => `"${asStr(i.title)}" (id ${asStr(i.id)}, Updated ${asStr(i.lastModified)})`).join("; ");
+            return fail(
+              `A note with this name already exists: ${list}. The person's rule is never to make a duplicate: put the new information into that note instead, as a new version.` +
+                (ctx.scopes.includes("update") ? " Use update_note with that id and its Updated value as expected_version." : " This key cannot change notes, so tell the person instead of creating another one."),
+            );
+          }
+          entryTitle = withVersion(base, n ?? 1);
         }
 
         const id = ctx.uuid();
         const nowIso = new Date(ctx.now()).toISOString();
-        const entry = name === "create_note" ? buildNote({ id, nowIso, title, text, tags: keep, parentId }) : buildTodo({ id, nowIso, title, steps, newId: ctx.uuid, tags: keep, parentId });
+        const parentId = where.parentId ?? null;
+        const tags = where.tags ?? [];
+        let entry;
+        if (name === "create_note") entry = buildNote({ id, nowIso, title: entryTitle, text, tags, parentId });
+        else if (name === "create_todo") entry = buildTodo({ id, nowIso, title, steps, newId: ctx.uuid, tags, parentId });
+        else {
+          const b = buildBoard({ id, nowIso, title, nodes, links, newId: ctx.uuid, tags, parentId });
+          if ("error" in b) return fail(b.error);
+          entry = b;
+        }
         const r = await call(ctx, "midnote_mcp_create", { p_entry: entry });
         if (r?.ok !== true) {
           if (r?.error === "cloud-full") return fail("MidNote's cloud storage is full for this plan, so nothing was created. Free some space (or upgrade the plan) and try again.");
           if (r?.error === "rate-limited") return fail("Too many entries were created through this key in the last hour (the limit is 40). Try again later.");
           return fail("The entry could not be created.");
         }
-        const what = name === "create_note" ? "note" : "todo";
         return ok(
-          `Created ${what} "${entry.title}" (id ${id}). It will appear on the phone the next time MidNote syncs.` +
-            (ignored.length ? ` These tags were left off because they are not tags the person uses: ${ignored.join(", ")}.` : ""),
+          `Created ${KINDS[entry.type]} "${entry.title}" (id ${id}). ${synced}` +
+            (where.ignored.length ? ` These tags were left off because they are not tags the person uses: ${where.ignored.join(", ")}.` : ""),
+        );
+      }
+
+      case "update_note": {
+        const got = await loadForChange(ctx, a, "regular", "change");
+        if (isResult(got)) return got;
+        const title = optStr(a.title, "title", TITLE_MAX);
+        const content = optStr(a.content, "content", NOTE_TEXT_MAX);
+        for (const v of [title, content]) if (isErr(v)) return fail(v.error);
+        if (title === undefined && content === undefined && a.tags === undefined && a.folder_id === undefined) return fail("Nothing to change: give a title, content, tags or folder_id.");
+        if (typeof title === "string" && !title.trim()) return fail("title cannot be empty.");
+        const e = got.cur.entry;
+        if (typeof content === "string" && Array.isArray(e.pages) && e.pages.length > 0) return fail("This note has several pages, and only its first page could be replaced from here. Edit it on the phone.");
+        const where = await resolveWhere(ctx, a.folder_id, a.tags, false);
+        if (isResult(where)) return where;
+
+        const changes: Record<string, unknown> = {};
+        const now = splitVersion(asStr(e.title));
+        let newTitle = asStr(e.title);
+        const textChanges = title !== undefined || content !== undefined;
+        if (textChanges) {
+          const base = splitVersion(typeof title === "string" ? title : asStr(e.title)).base;
+          if (base.toLowerCase() !== now.base.toLowerCase()) {
+            const found = await call(ctx, "midnote_mcp_find_notes", { p_base: base });
+            const other = (Array.isArray(found?.items) ? found.items : []).filter((i: any) => asStr(i.id) !== got.id);
+            if (other.length) return fail(`Another note is already called "${asStr(other[0].title)}" (id ${asStr(other[0].id)}). The person's rule is never to duplicate: pick a different name, or put the text into that note.`);
+          }
+          newTitle = withVersion(base, (now.n ?? 1) + 1);
+          changes.title = newTitle;
+        }
+        if (typeof content === "string") changes.content = noteHtml(content);
+        if (textChanges || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
+        if (where.parentId !== undefined) changes.parentId = where.parentId;
+
+        const done = await modify(ctx, got.id, got.expected, "update", changes);
+        if (isResult(done)) return done;
+        return ok(`Updated note "${newTitle}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + (where.ignored.length ? ` Left off, not tags the person uses: ${where.ignored.join(", ")}.` : ""));
+      }
+
+      case "update_todo": {
+        const got = await loadForChange(ctx, a, "todo", "change");
+        if (isResult(got)) return got;
+        const title = optStr(a.title, "title", TITLE_MAX);
+        if (isErr(title)) return fail(title.error);
+        const steps = parseSteps(a.steps, false);
+        if (isResult(steps)) return steps;
+        if (title === undefined && steps === undefined && a.tags === undefined && a.folder_id === undefined) return fail("Nothing to change: give a title, steps, tags or folder_id.");
+        if (typeof title === "string" && !title.trim()) return fail("title cannot be empty.");
+        const where = await resolveWhere(ctx, a.folder_id, a.tags, false);
+        if (isResult(where)) return where;
+        const e = got.cur.entry;
+
+        const changes: Record<string, unknown> = {};
+        if (typeof title === "string") changes.title = cleanTitle(title);
+        if (steps) {
+          const old = (Array.isArray(e.steps) ? (e.steps as unknown[]) : []).filter(isObj).map((s) => ({ id: asStr(s.id), category: asStr(s.category) || "Steps", title: asStr(s.title), content: asStr(s.content), done: s.done === true }));
+          const cats: string[] = Array.isArray(e.categories) ? e.categories.filter((c: unknown): c is string => typeof c === "string") : [];
+          changes.steps = replaceSteps(old, cats.length ? cats : ["Steps"], steps, ctx.uuid);
+        }
+        if (title !== undefined || steps !== undefined || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
+        if (where.parentId !== undefined) changes.parentId = where.parentId;
+
+        const done = await modify(ctx, got.id, got.expected, "update", changes);
+        if (isResult(done)) return done;
+        return ok(`Updated todo "${typeof changes.title === "string" ? changes.title : asStr(e.title)}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + (where.ignored.length ? ` Left off, not tags the person uses: ${where.ignored.join(", ")}.` : ""));
+      }
+
+      case "update_board": {
+        const got = await loadForChange(ctx, a, "board", "change");
+        if (isResult(got)) return got;
+        const title = optStr(a.title, "title", TITLE_MAX);
+        if (isErr(title)) return fail(title.error);
+        const addNodes = parseNodes(a.add_nodes);
+        if (isResult(addNodes)) return addNodes;
+        const addLinks = parseLinks(a.add_links);
+        if (isResult(addLinks)) return addLinks;
+        const edits: BoardChange["edit_nodes"] = [];
+        if (a.edit_nodes !== undefined) {
+          if (!Array.isArray(a.edit_nodes)) return fail("edit_nodes must be a list.");
+          for (const x of a.edit_nodes) {
+            if (!isObj(x) || typeof x.id !== "string" || !x.id) return fail("Every edit needs the node's id.");
+            if ((x.label !== undefined && typeof x.label !== "string") || (x.body !== undefined && x.body !== null && typeof x.body !== "string")) return fail("An edit's label and body must be text.");
+            if ((typeof x.label === "string" && x.label.length > NODE_LABEL_MAX) || (typeof x.body === "string" && x.body.length > NODE_BODY_MAX)) return fail("A node's label or body is too long.");
+            edits.push({ id: x.id, label: x.label as string | undefined, body: x.body as string | null | undefined });
+          }
+        }
+        const removes: string[] = [];
+        if (a.remove_nodes !== undefined) {
+          if (!Array.isArray(a.remove_nodes) || a.remove_nodes.some((x) => typeof x !== "string")) return fail("remove_nodes must be a list of node ids.");
+          removes.push(...(a.remove_nodes as string[]));
+        }
+        const boardChange = addNodes.length > 0 || addLinks.length > 0 || edits.length > 0 || removes.length > 0;
+        if (title === undefined && !boardChange && a.tags === undefined && a.folder_id === undefined) return fail("Nothing to change: give a title, node changes, tags or folder_id.");
+        if (typeof title === "string" && !title.trim()) return fail("title cannot be empty.");
+        const where = await resolveWhere(ctx, a.folder_id, a.tags, false);
+        if (isResult(where)) return where;
+        const e = got.cur.entry;
+
+        const changes: Record<string, unknown> = {};
+        if (typeof title === "string") changes.title = cleanTitle(title);
+        if (boardChange) {
+          const next = changeBoard({ nodes: Array.isArray(e.nodes) ? e.nodes : [], edges: Array.isArray(e.edges) ? e.edges : [] }, { add_nodes: addNodes, add_links: addLinks, edit_nodes: edits, remove_nodes: removes }, ctx.uuid);
+          if ("error" in next) return fail(next.error);
+          changes.nodes = next.nodes;
+          changes.edges = next.edges;
+        }
+        if (title !== undefined || boardChange || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
+        if (where.parentId !== undefined) changes.parentId = where.parentId;
+
+        const done = await modify(ctx, got.id, got.expected, "update", changes);
+        if (isResult(done)) return done;
+        return ok(`Updated board "${typeof changes.title === "string" ? changes.title : asStr(e.title)}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + (where.ignored.length ? ` Left off, not tags the person uses: ${where.ignored.join(", ")}.` : ""));
+      }
+
+      case "delete_entry":
+      case "restore_entry": {
+        const mode = name === "delete_entry" ? "trash" : "restore";
+        const got = await loadForChange(ctx, a, "any", mode);
+        if (isResult(got)) return got;
+        const done = await modify(ctx, got.id, got.expected, mode, {});
+        if (isResult(done)) return done;
+        const e = got.cur.entry;
+        return ok(
+          mode === "trash"
+            ? `Moved ${KINDS[String(got.cur.type)]} "${asStr(e.title) || "Untitled"}" (id ${got.id}) to the Trash. Nothing is gone for good: restore_entry or the app's Trash brings it back. ${synced}`
+            : `Took ${KINDS[String(got.cur.type)]} "${asStr(e.title) || "Untitled"}" (id ${got.id}) out of the Trash. Its new 'Updated' value is ${done.lastModified}. ${synced}`,
         );
       }
     }

@@ -76,7 +76,7 @@ export function formatEntry(r: Json): string {
     const name = new Map(nodes.map((n) => [str(n.id), str(n.label) || "Untitled"]));
     if (!nodes.length) lines.push("(empty board)");
     else lines.push("## Nodes");
-    for (const n of nodes) lines.push(`- ${str(n.label) || "Untitled"}${str(n.body) ? `: ${str(n.body)}` : ""}`);
+    for (const n of nodes) lines.push(`- ${str(n.label) || "Untitled"} (node id ${str(n.id)})${str(n.body) ? `: ${str(n.body)}` : ""}`);
     const edges = arr(e.edges);
     if (edges.length) {
       lines.push("", "## Connections");

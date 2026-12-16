@@ -17,10 +17,13 @@ const SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
 const SERVER_INFO = { name: "midnote", title: "MidNote", version: SERVER_VERSION };
 
 const INSTRUCTIONS =
-  "MidNote is the person's own notes app. These tools read and add to their notes, todos and boards. " +
-  "You see the cloud copy only: what the phone has already synced, so very recent edits may be missing. " +
-  "Locked entries show a title but no content. You can create new notes and todos (never change or delete existing ones); " +
-  "new entries reach the phone the next time it syncs. Start with overview to see what exists, then list_entries or get_entry.";
+  "MidNote is the person's own notes app. These tools read their notes, todos and boards and, for keys that allow it, add to them, change them and move them to the Trash (nothing is ever deleted for good). " +
+  "You see the cloud copy only: what the phone has already synced, so very recent edits may be missing. Locked entries show a title but no content. " +
+  "THE PERSON'S RULES: they keep rules for you in a note called 'Claude connector rules' (find it with list_entries). Read it before you create, change or delete anything and follow it exactly, with no exceptions. " +
+  "Two of its rules are enforced by the connector itself: a note is never duplicated (a new version goes into the existing note with update_note) and a note's name carries a version number ('Plan v2'). " +
+  "To change or delete an entry, read it with get_entry first and pass its 'Updated' value as expected_version, so you never overwrite something newer. " +
+  "The cloud copy is replaced as a whole: if the person may have edited the entry on the phone without syncing, ask them to sync first. " +
+  "New and changed entries reach the phone the next time it syncs. Start with overview to see what exists, then list_entries or get_entry.";
 
 export interface HttpMeta {
   protocolHeader: string | null;

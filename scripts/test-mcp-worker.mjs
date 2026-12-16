@@ -19,6 +19,7 @@ async function load(entry) {
 const { handle } = await load("workers/midnote-mcp/src/handler.ts");
 const { htmlToText, textToHtml } = await load("workers/midnote-mcp/src/html.ts");
 const { aiTextToHtml } = await load("src/lib/utils/aiNoteHtml.ts");
+const { layoutBoard } = await load("src/lib/utils/aiBoardLayout.ts");
 
 let passed = 0;
 const failures = [];
@@ -34,9 +35,10 @@ async function test(name, fn) {
 // ------------------------------------------------------------------------------------------------ a fake Supabase
 const KEY = "mids_" + "A".repeat(32);
 const KEY_RO = "mids_" + "B".repeat(32);
+const KEY_RW = "mids_" + "D".repeat(32);
 const KEY_BAD = "mids_" + "C".repeat(32);
 const sha = (s) => createHash("sha256").update(s).digest("hex");
-const KEYS = { [sha(KEY)]: ["read", "create"], [sha(KEY_RO)]: ["read"] };
+const KEYS = { [sha(KEY)]: ["read", "create"], [sha(KEY_RO)]: ["read"], [sha(KEY_RW)]: ["read", "create", "update", "delete"] };
 
 const F1 = "00000000-0000-4000-8000-0000000000f1";
 const entry = (o) => ({ id: "x", type: "regular", title: "T", tags: [], parentId: null, isPinned: false, encrypted: false, lastModified: "2026-11-20T21:15:26.156Z", ...o });
@@ -51,9 +53,25 @@ const DB = {
   },
 };
 
+// entries for the change tools: a versioned note, an unversioned one, a multi-page one, one in the Trash, a folder, a board with positions
+const STEP_A = { id: "s1", category: "Steps", title: "Write tests", content: "unit tests", done: true };
+const STEP_B = { id: "s2", category: "Steps", title: "Ship it", content: "", done: false };
+Object.assign(DB.get, {
+  n3: { ok: true, found: true, id: "n3", type: "regular", lastModified: "2026-12-05T10:00:00Z", folderTitle: null, entry: entry({ id: "n3", title: "Plan v2", tags: ["work", "AI Generated"], content: "<div>old text</div>", pages: [] }) },
+  n4: { ok: true, found: true, id: "n4", type: "regular", lastModified: "2026-12-06T10:00:00Z", folderTitle: null, entry: entry({ id: "n4", title: "Old   notes", tags: [], content: "<div>x</div>", pages: [] }) },
+  n5: { ok: true, found: true, id: "n5", type: "regular", lastModified: "2026-12-06T11:00:00Z", folderTitle: null, entry: entry({ id: "n5", title: "Two pages", content: "<div>a</div>", pages: [{ id: "p", name: null, content: "<div>b</div>" }] }) },
+  tr1: { ok: true, found: true, id: "tr1", type: "regular", lastModified: "2026-12-07T10:00:00Z", folderTitle: null, entry: entry({ id: "tr1", title: "Binned", content: "<div>x</div>", pages: [], deletedAt: "2026-12-07T10:00:00.000Z" }) },
+  fo1: { ok: true, found: true, id: "fo1", type: "folder", lastModified: "2026-12-07T10:00:00Z", folderTitle: null, entry: entry({ id: "fo1", type: "folder", title: "Characters" }) },
+  t1: { ok: true, found: true, id: "t1", type: "todo", lastModified: "2026-12-01T09:00:00Z", folderTitle: null, entry: entry({ id: "t1", type: "todo", title: "Release plan", tags: ["work"], categories: ["Steps"], steps: [STEP_A, STEP_B], annotations: [{ title: "Heads up", content: "beware the cache" }] }) },
+  b1: {
+    ok: true, found: true, id: "b1", type: "board", lastModified: "2026-12-02T09:00:00Z", folderTitle: null,
+    entry: entry({ id: "b1", type: "board", title: "Story map", tags: [], nodes: [{ id: "a", kind: "text", x: 40, y: 40, label: "Hero", body: "the main one", customIconId: null }, { id: "b", kind: "text", x: 300, y: 500, label: "Villain", body: null, customIconId: null }], edges: [{ id: "e", source: "a", target: "b", label: "fights", directed: true }] }),
+  },
+});
+
 /** Builds a fake fetch. `state.calls` records every request; `state.createReply` / `state.down` steer the answers. */
 function fakeSupabase() {
-  const state = { calls: [], createReply: { ok: true }, down: false, revokeAfterAuth: false };
+  const state = { calls: [], createReply: { ok: true }, findItems: [], modifyReply: { ok: true, lastModified: "2026-12-10T12:00:00Z" }, down: false, revokeAfterAuth: false };
   const fetch = async (input, init) => {
     const body = JSON.parse(init.body);
     const fn = String(input).split("/rpc/")[1];
@@ -67,6 +85,8 @@ function fakeSupabase() {
     if (fn === "midnote_mcp_list") return json(DB.list);
     if (fn === "midnote_mcp_get") return json(DB.get[body.p_id] ?? { ok: true, found: false });
     if (fn === "midnote_mcp_create") return json(state.createReply);
+    if (fn === "midnote_mcp_find_notes") return json({ ok: true, items: state.findItems });
+    if (fn === "midnote_mcp_modify") return json(state.modifyReply);
     return new Response("nope", { status: 404 });
   };
   return { fetch, state };
@@ -179,9 +199,9 @@ await test("legacy notification: 202 with no body", async () => {
   assert.equal(r.status, 202);
   assert.equal(r.text, "");
 });
-await test("legacy tools/list: all five for a read+create key, only the three readers for a read-only key", async () => {
+await test("legacy tools/list: six for a read+create key, only the three readers for a read-only key", async () => {
   const full = await legacy("tools/list");
-  assert.deepEqual(full.json.result.tools.map((t) => t.name), ["overview", "list_entries", "get_entry", "create_note", "create_todo"]);
+  assert.deepEqual(full.json.result.tools.map((t) => t.name), ["overview", "list_entries", "get_entry", "create_note", "create_todo", "create_board"]);
   for (const t of full.json.result.tools) {
     assert.equal(t.inputSchema.type, "object");
     assert.equal(typeof t.annotations.readOnlyHint, "boolean");
@@ -220,7 +240,7 @@ await test("modern tools/list is private and follows the key's scopes", async ()
   const r = await modern("tools/list");
   assert.equal(r.json.result.resultType, "complete");
   assert.equal(r.json.result.cacheScope, "private");
-  assert.equal(r.json.result.tools.length, 5);
+  assert.equal(r.json.result.tools.length, 6);
   const ro = await modern("tools/list", {}, { key: KEY_RO });
   assert.equal(ro.json.result.tools.length, 3);
 });
@@ -300,7 +320,7 @@ await test("get_entry: a todo (steps with done state, notes), a board (nodes and
   assert.match(t, /## Steps\n- \[x\] Write tests — unit tests\n- \[ \] Ship it/);
   assert.match(t, /## Notes\n- Heads up: beware the cache/);
   const b = text(await callLegacy("get_entry", { id: "b1" }));
-  assert.match(b, /- Hero: the main one\n- Villain/);
+  assert.match(b, /- Hero \(node id a\): the main one\n- Villain \(node id b\)/);
   assert.match(b, /- Hero → Villain \(fights\)/);
 });
 await test("get_entry: locked says so and shows nothing; unknown id is an error", async () => {
@@ -326,11 +346,11 @@ async function created(name, args, o = {}) {
 await test("create_note: an entry in exactly the app's shape, AI Generated tag, only known tags, real folder", async () => {
   const { r, entry: e, call } = await created("create_note", { title: "  Plan   for Monday ", content: "# Goals\n- one\n- two\n\nSome **bold** words", folder_id: F1, tags: ["t.a.v.k", "unknown-tag", "work"] });
   assert.equal(r.json.result.isError, false, text(r));
-  assert.match(text(r), /Created note "Plan for Monday" \(id 00000000-0000-4000-8000-/);
+  assert.match(text(r), /Created note "Plan for Monday v1" \(id 00000000-0000-4000-8000-/);
   assert.match(text(r), /unknown-tag/);
   assert.equal(call.body.p_hash.length, 64);
   assert.equal(e.type, "regular");
-  assert.equal(e.title, "Plan for Monday");
+  assert.equal(e.title, "Plan for Monday v1");
   assert.deepEqual(e.tags, ["T.A.V.K", "work", "AI Generated"]);
   assert.equal(e.parentId, F1);
   assert.equal(e.lastModified, "2026-12-10T12:00:00.000Z");
@@ -369,7 +389,7 @@ await test("create_todo: no steps / empty step / too many steps are refused", as
 await test("a read-only key cannot create, and is told why (SQL is never reached)", async () => {
   const r = await send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create_note", arguments: { title: "x", content: "y" } } }, { key: KEY_RO, headers: { "mcp-protocol-version": "2025-06-18" } });
   assert.equal(r.json.result.isError, true);
-  assert.match(text(r), /read-only/);
+  assert.match(text(r), /not allowed to create/);
   assert.equal(r.sb.state.calls.filter((c) => c.fn === "midnote_mcp_create").length, 0);
 });
 await test("create failures from SQL become plain messages: cloud full, rate limited, anything else", async () => {
@@ -424,6 +444,254 @@ await test("htmlToText: lines, blank lines, lists, checklists, marks, entities",
 await test("round trip: what Claude writes reads back the same", () => {
   const src = "Title line\n\n- one\n- two\n\nclosing **bold** line";
   assert.equal(htmlToText(textToHtml(src)), src);
+});
+
+
+// ------------------------------------------------------------------------------------------------ round 2: boards, changing, the Trash, the person's rules
+const rw = (name, args, o = {}) => callLegacy(name, args, { key: KEY_RW, ...o });
+const modifyCall = (r) => r.sb.state.calls.find((c) => c.fn === "midnote_mcp_modify");
+const createCall = (r) => r.sb.state.calls.find((c) => c.fn === "midnote_mcp_create");
+const FULL = ["overview", "list_entries", "get_entry", "create_note", "create_todo", "create_board", "update_note", "update_todo", "update_board", "delete_entry", "restore_entry"];
+
+await test("a key with update and delete sees all eleven tools; the instructions point at the person's rules note", async () => {
+  const r = await send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { key: KEY_RW, headers: { "mcp-protocol-version": "2025-06-18" } });
+  assert.deepEqual(r.json.result.tools.map((t) => t.name), FULL);
+  const del = r.json.result.tools.find((t) => t.name === "delete_entry");
+  assert.match(del.description, /Trash/);
+  const init = await legacy("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+  assert.match(init.json.result.instructions, /Claude connector rules/);
+  assert.match(init.json.result.instructions, /expected_version/);
+});
+await test("a key without update/delete cannot call those tools, and the database is never reached", async () => {
+  for (const [name, args, re] of [["update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", content: "x" }, /not allowed to change/], ["delete_entry", { id: "n3", expected_version: "2026-12-05T10:00:00Z" }, /not allowed to delete/]]) {
+    const r = await callLegacy(name, args);
+    assert.equal(r.json.result.isError, true);
+    assert.match(text(r), re);
+    assert.equal(r.sb.state.calls.filter((c) => c.fn === "midnote_mcp_modify").length, 0);
+  }
+});
+
+await test("rule 2: create_note puts a version number in the name (v1), and keeps one the person's text already has", async () => {
+  const a = await callLegacy("create_note", { title: "Meeting notes", content: "x" });
+  assert.equal(createCall(a).body.p_entry.title, "Meeting notes v1");
+  const b = await callLegacy("create_note", { title: "Meeting notes v4", content: "x" });
+  assert.equal(createCall(b).body.p_entry.title, "Meeting notes v4");
+  const c = await callLegacy("create_note", { title: "V8 engine", content: "x" });
+  assert.equal(createCall(c).body.p_entry.title, "V8 engine v1");
+});
+await test("rule 1: create_note refuses a duplicate and points at the existing note (update_note only for a key that may change notes)", async () => {
+  const found = [{ id: "n3", title: "Plan v2", lastModified: "2026-12-05T10:00:00Z" }];
+  const sb = fakeSupabase();
+  sb.state.findItems = found;
+  const r = await rw("create_note", { title: "plan", content: "new text" }, { sb });
+  assert.equal(r.json.result.isError, true);
+  assert.match(text(r), /"Plan v2" \(id n3, Updated 2026-12-05T10:00:00Z\)/);
+  assert.match(text(r), /update_note/);
+  assert.equal(sb.state.calls.find((c) => c.fn === "midnote_mcp_find_notes").body.p_base, "plan");
+  assert.equal(sb.state.calls.filter((c) => c.fn === "midnote_mcp_create").length, 0);
+  const sb2 = fakeSupabase();
+  sb2.state.findItems = found;
+  const r2 = await callLegacy("create_note", { title: "Plan v7", content: "x" }, { sb: sb2 }); // the version does not hide a duplicate
+  assert.equal(r2.json.result.isError, true);
+  assert.equal(sb2.state.calls.find((c) => c.fn === "midnote_mcp_find_notes").body.p_base, "Plan");
+  assert.doesNotMatch(text(r2), /update_note/);
+});
+await test("the duplicate rule is about notes: todos and boards never ask for duplicates", async () => {
+  const r = await callLegacy("create_todo", { title: "x", steps: [{ title: "s" }] });
+  assert.equal(r.sb.state.calls.filter((c) => c.fn === "midnote_mcp_find_notes").length, 0);
+  assert.equal(createCall(r).body.p_entry.title, "x");
+});
+
+await test("create_board: the app's own layout, arrows with the right ends, AI Generated, real folder", async () => {
+  const sb = fakeSupabase();
+  const r = await callLegacy("create_board", { title: "Launch", folder_id: F1, tags: ["work"], nodes: [{ key: "a", label: "Idea", body: "the seed" }, { key: "b", label: "Build" }, { key: "c", label: "Ship" }], links: [{ from: "a", to: "b" }, { from: "b", to: "c", label: "then", directed: false }] }, { sb });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Created board "Launch"/);
+  const e = createCall(r).body.p_entry;
+  assert.equal(e.type, "board");
+  assert.equal(e.parentId, F1);
+  assert.deepEqual(e.tags, ["work", "AI Generated"]);
+  assert.equal(e.viewport, null);
+  const want = layoutBoard(["a", "b", "c"], [{ from: "a", to: "b" }, { from: "b", to: "c" }]);
+  assert.deepEqual(e.nodes.map((n) => [n.x, n.y]), ["a", "b", "c"].map((k) => [want.get(k).x, want.get(k).y]));
+  assert.deepEqual(e.nodes.map((n) => [n.kind, n.label, n.body, n.customIconId]), [["text", "Idea", "the seed", null], ["text", "Build", null, null], ["text", "Ship", null, null]]);
+  assert.equal(new Set([...e.nodes, ...e.edges].map((x) => x.id)).size, 5);
+  assert.deepEqual(e.edges.map((x) => [x.source === e.nodes[0].id, x.target === e.nodes[1].id, x.label, x.directed]), [[true, true, null, true], [false, false, "then", false]]);
+  assert.equal(e.edges[1].source, e.nodes[1].id);
+  assert.equal(e.edges[1].target, e.nodes[2].id);
+});
+await test("create_board: refuses no nodes, a repeated key, a link to nowhere, too many nodes; the database is never reached", async () => {
+  const n = (k) => ({ key: k, label: k });
+  for (const args of [{ title: "x", nodes: [] }, { title: "x" }, { title: "x", nodes: [n("a"), n("a")] }, { title: "x", nodes: [n("a")], links: [{ from: "a", to: "zzz" }] }, { title: "x", nodes: [{ key: "a" }] }, { title: "x", nodes: Array.from({ length: 151 }, (_, i) => n(`k${i}`)) }]) {
+    const r = await callLegacy("create_board", args);
+    assert.equal(r.json.result.isError, true, JSON.stringify(args).slice(0, 70));
+    assert.equal(r.sb.state.calls.filter((c) => c.fn === "midnote_mcp_create").length, 0);
+  }
+});
+
+await test("update_note: the text is replaced, the version goes up (v2 -> v3), the tag stays, and the database is told what it was read at", async () => {
+  const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", content: "new **text**" });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Updated note "Plan v3" \(id n3\)\. Its new 'Updated' value is 2026-12-10T12:00:00Z/);
+  const c = modifyCall(r).body;
+  assert.equal(c.p_id, "n3");
+  assert.equal(c.p_action, "update");
+  assert.equal(c.p_expected, "2026-12-05T10:00:00Z");
+  assert.deepEqual(Object.keys(c.p_changes).sort(), ["content", "tags", "title"]);
+  assert.equal(c.p_changes.title, "Plan v3");
+  assert.equal(c.p_changes.content, "<div>new <strong>text</strong></div>");
+  assert.deepEqual(c.p_changes.tags, ["work", "AI Generated"]);
+});
+await test("update_note: a name with no version counts as v1, so the change makes it v2; the AI Generated tag is added", async () => {
+  const r = await rw("update_note", { id: "n4", expected_version: "2026-12-06T10:00:00Z", content: "y" });
+  const c = modifyCall(r).body.p_changes;
+  assert.equal(c.title, "Old notes v2");
+  assert.deepEqual(c.tags, ["AI Generated"]);
+});
+await test("update_note: only tags / folder given: no new version, no text touched; 'root' means the top level", async () => {
+  const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", folder_id: "root", tags: ["work"] });
+  const c = modifyCall(r).body.p_changes;
+  assert.deepEqual(Object.keys(c).sort(), ["parentId", "tags"]);
+  assert.equal(c.parentId, null);
+  assert.deepEqual(c.tags, ["work", "AI Generated"]);
+  const r2 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", folder_id: F1 });
+  assert.deepEqual(modifyCall(r2).body.p_changes, { parentId: F1 });
+  const r3 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", folder_id: "not-a-folder" });
+  assert.equal(r3.json.result.isError, true);
+  assert.equal(modifyCall(r3), undefined);
+});
+await test("update_note: a rename keeps counting versions, and is refused when another note already has that name", async () => {
+  const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "Roadmap v1" });
+  assert.equal(modifyCall(r).body.p_changes.title, "Roadmap v3");
+  const sb = fakeSupabase();
+  sb.state.findItems = [{ id: "other", title: "Roadmap v5", lastModified: "2026-12-01T00:00:00Z" }];
+  const r2 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "Roadmap" }, { sb });
+  assert.equal(r2.json.result.isError, true);
+  assert.match(text(r2), /Roadmap v5/);
+  assert.equal(modifyCall(r2), undefined);
+  const sb3 = fakeSupabase();
+  sb3.state.findItems = [{ id: "n3", title: "Plan v2", lastModified: "2026-12-05T10:00:00Z" }]; // itself is not a clash
+  const r3 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "plan" }, { sb: sb3 });
+  assert.equal(r3.json.result.isError, false, text(r3));
+  assert.equal(modifyCall(r3).body.p_changes.title, "plan v3");
+});
+await test("update_note: refused BEFORE the database when the version is stale, the note is locked, in the Trash, multi-page, the wrong kind, or there is nothing to change", async () => {
+  const cases = [
+    [{ id: "n3", expected_version: "2026-11-01T10:00:00Z", content: "x" }, /changed after you read it/],
+    [{ id: "l1", expected_version: "2026-12-03T09:00:00Z", content: "x" }, /locked/],
+    [{ id: "tr1", expected_version: "2026-12-07T10:00:00Z", content: "x" }, /Trash/],
+    [{ id: "n5", expected_version: "2026-12-06T11:00:00Z", content: "x" }, /several pages/],
+    [{ id: "t1", expected_version: "2026-12-01T09:00:00Z", content: "x" }, /todo, not a note/],
+    [{ id: "fo1", expected_version: "2026-12-07T10:00:00Z", title: "x" }, /Folders cannot/],
+    [{ id: "n3", expected_version: "2026-12-05T10:00:00Z" }, /Nothing to change/],
+    [{ id: "n3", content: "x" }, /expected_version is required/],
+    [{ id: "nope", expected_version: "2026-12-05T10:00:00Z", content: "x" }, /No entry/],
+    [{ id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "  " }, /cannot be empty/],
+  ];
+  for (const [args, re] of cases) {
+    const r = await rw("update_note", args);
+    assert.equal(r.json.result.isError, true, JSON.stringify(args));
+    assert.match(text(r), re, JSON.stringify(args));
+    assert.equal(modifyCall(r), undefined, JSON.stringify(args));
+  }
+  // a version written with milliseconds or in another form still means the same second
+  const ok = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00.000Z", content: "x" });
+  assert.equal(ok.json.result.isError, false, text(ok));
+});
+await test("update_note: what the database refuses becomes a plain message (changed meanwhile, full, rate limit, newer copy, anything else)", async () => {
+  for (const [reply, re] of [[{ ok: false, error: "conflict", lastModified: "2026-12-09T00:00:00Z" }, /changed while you were working.*2026-12-09/], [{ ok: false, error: "cloud-full" }, /storage is full/], [{ ok: false, error: "rate-limited" }, /Too many changes/], [{ ok: false, error: "not-applied" }, /newer copy/], [{ ok: false, error: "locked" }, /locked/], [{ ok: false, error: "weird" }, /could not be made/]]) {
+    const sb = fakeSupabase();
+    sb.state.modifyReply = reply;
+    const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", content: "x" }, { sb });
+    assert.equal(r.json.result.isError, true);
+    assert.match(text(r), re);
+  }
+});
+
+await test("update_todo: the list is replaced; a step with the same title keeps its id, category and details; new steps get new ids", async () => {
+  const r = await rw("update_todo", { id: "t1", expected_version: "2026-12-01T09:00:00Z", steps: [{ title: "Ship it", done: true }, { title: "Announce", details: "post it" }, { title: "Write tests" }] });
+  assert.equal(r.json.result.isError, false, text(r));
+  const c = modifyCall(r).body.p_changes;
+  assert.deepEqual(Object.keys(c).sort(), ["steps", "tags"]);
+  assert.deepEqual(c.steps.map((s) => [s.id === "s2", s.id === "s1", s.title, s.content, s.done, s.category]), [[true, false, "Ship it", "", true, "Steps"], [false, false, "Announce", "post it", false, "Steps"], [false, true, "Write tests", "unit tests", true, "Steps"]]);
+  assert.equal(new Set(c.steps.map((s) => s.id)).size, 3);
+  assert.deepEqual(c.tags, ["work", "AI Generated"]);
+});
+await test("update_todo: a title alone changes only the title (no version rule for todos); empty steps are refused", async () => {
+  const r = await rw("update_todo", { id: "t1", expected_version: "2026-12-01T09:00:00Z", title: "  Release   v2 " });
+  assert.equal(modifyCall(r).body.p_changes.title, "Release v2");
+  assert.equal(modifyCall(r).body.p_changes.steps, undefined);
+  const bad = await rw("update_todo", { id: "t1", expected_version: "2026-12-01T09:00:00Z", steps: [] });
+  assert.equal(bad.json.result.isError, true);
+  assert.equal(modifyCall(bad), undefined);
+});
+
+await test("update_board: new nodes go BELOW the existing ones, existing nodes keep their spot, links may join new and existing nodes", async () => {
+  const r = await rw("update_board", { id: "b1", expected_version: "2026-12-02T09:00:00Z", add_nodes: [{ key: "n", label: "Sidekick", body: "helps" }], add_links: [{ from: "a", to: "n", label: "mentors" }] });
+  assert.equal(r.json.result.isError, false, text(r));
+  const c = modifyCall(r).body.p_changes;
+  assert.deepEqual(c.nodes.slice(0, 2).map((x) => [x.id, x.x, x.y]), [["a", 40, 40], ["b", 300, 500]]);
+  const added = c.nodes[2];
+  assert.equal(added.label, "Sidekick");
+  assert.ok(added.y > 500, `new node at y=${added.y}`);
+  assert.equal(c.edges.length, 2);
+  assert.deepEqual([c.edges[1].source, c.edges[1].target, c.edges[1].label, c.edges[1].directed], ["a", added.id, "mentors", true]);
+});
+await test("update_board: edit a node, remove a node (its links go with it), unknown ids are refused", async () => {
+  const r = await rw("update_board", { id: "b1", expected_version: "2026-12-02T09:00:00Z", edit_nodes: [{ id: "a", label: "The Hero", body: null }], remove_nodes: ["b"] });
+  const c = modifyCall(r).body.p_changes;
+  assert.deepEqual(c.nodes.map((x) => [x.id, x.label, x.body, x.x, x.y]), [["a", "The Hero", null, 40, 40]]);
+  assert.deepEqual(c.edges, []);
+  for (const args of [{ remove_nodes: ["zzz"] }, { edit_nodes: [{ id: "zzz", label: "x" }] }, { add_nodes: [{ key: "n", label: "N" }], add_links: [{ from: "n", to: "zzz" }] }, { add_links: [{ from: "a", to: "b" }, { from: "a", to: "qq" }] }]) {
+    const bad = await rw("update_board", { id: "b1", expected_version: "2026-12-02T09:00:00Z", ...args });
+    assert.equal(bad.json.result.isError, true, JSON.stringify(args));
+    assert.equal(modifyCall(bad), undefined);
+  }
+});
+await test("update_board: a link to a node removed in the same call is refused", async () => {
+  const r = await rw("update_board", { id: "b1", expected_version: "2026-12-02T09:00:00Z", remove_nodes: ["b"], add_nodes: [{ key: "n", label: "N" }], add_links: [{ from: "n", to: "b" }] });
+  assert.equal(r.json.result.isError, true);
+  assert.equal(modifyCall(r), undefined);
+});
+
+await test("delete_entry moves to the Trash (never a hard delete) and says how to get it back; folders, locked and already-trashed are refused", async () => {
+  const r = await rw("delete_entry", { id: "n3", expected_version: "2026-12-05T10:00:00Z" });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Moved note "Plan v2".*to the Trash.*restore_entry/);
+  const c = modifyCall(r).body;
+  assert.deepEqual([c.p_action, c.p_id, c.p_expected, c.p_changes], ["trash", "n3", "2026-12-05T10:00:00Z", {}]);
+  for (const [args, re] of [[{ id: "fo1", expected_version: "2026-12-07T10:00:00Z" }, /Folders cannot/], [{ id: "l1", expected_version: "2026-12-03T09:00:00Z" }, /locked/], [{ id: "tr1", expected_version: "2026-12-07T10:00:00Z" }, /already in the Trash/], [{ id: "n3", expected_version: "2026-01-01T00:00:00Z" }, /changed after you read it/]]) {
+    const bad = await rw("delete_entry", args);
+    assert.equal(bad.json.result.isError, true, JSON.stringify(args));
+    assert.match(text(bad), re);
+    assert.equal(modifyCall(bad), undefined);
+  }
+});
+await test("restore_entry takes an entry out of the Trash; one that is not in the Trash is refused", async () => {
+  const r = await rw("restore_entry", { id: "tr1", expected_version: "2026-12-07T10:00:00Z" });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.equal(modifyCall(r).body.p_action, "restore");
+  const bad = await rw("restore_entry", { id: "n3", expected_version: "2026-12-05T10:00:00Z" });
+  assert.equal(bad.json.result.isError, true);
+  assert.match(text(bad), /not in the Trash/);
+});
+await test("a key the database revokes mid-call gets 401 on a change, and nothing is reported as done", async () => {
+  const sb = fakeSupabase();
+  const r = await send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "delete_entry", arguments: { id: "n3", expected_version: "2026-12-05T10:00:00Z" } } }, { key: KEY_RW, headers: { "mcp-protocol-version": "2025-06-18" }, sb });
+  assert.equal(r.status, 200); // sanity: it works when the key is live
+  const sb2 = fakeSupabase();
+  sb2.state.revokeAfterAuth = true;
+  const r2 = await send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "delete_entry", arguments: { id: "n3", expected_version: "2026-12-05T10:00:00Z" } } }, { key: KEY_RW, headers: { "mcp-protocol-version": "2025-06-18" }, sb: sb2 });
+  assert.equal(r2.status, 401);
+});
+await test("changes never carry fields the tools do not own (only title, text/steps/nodes, tags, folder reach the database)", async () => {
+  const allowed = new Set(["title", "content", "steps", "nodes", "edges", "tags", "parentId"]);
+  const runs = [
+    await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "t", content: "c", tags: ["work"], folder_id: F1 }),
+    await rw("update_todo", { id: "t1", expected_version: "2026-12-01T09:00:00Z", title: "t", steps: [{ title: "s" }], tags: ["work"], folder_id: F1 }),
+    await rw("update_board", { id: "b1", expected_version: "2026-12-02T09:00:00Z", title: "t", add_nodes: [{ key: "k", label: "L" }], tags: ["work"], folder_id: F1 }),
+  ];
+  for (const r of runs) for (const k of Object.keys(modifyCall(r).body.p_changes)) assert.ok(allowed.has(k), `unexpected field ${k}`);
 });
 
 // ------------------------------------------------------------------------------------------------ report
