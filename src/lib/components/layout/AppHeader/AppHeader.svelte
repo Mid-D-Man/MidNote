@@ -2,6 +2,7 @@
   import Button from "$lib/components/ui/Button/Button.svelte";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import BurgerIcon from "$lib/components/ui/BurgerIcon/BurgerIcon.svelte";
+  import Spinner from "$lib/components/ui/Spinner/Spinner.svelte";
   import AuthDialog, { type AuthMode } from "$lib/components/layout/AuthDialog/AuthDialog.svelte";
   import SettingsSheet from "$lib/components/layout/SettingsSheet/SettingsSheet.svelte";
   import TrashSheet from "$lib/components/layout/TrashSheet/TrashSheet.svelte";
@@ -115,15 +116,20 @@
     <Button
       variant="ghost"
       size="icon"
-      class="has-badge"
+      class="has-badge {syncStatus.running ? 'is-syncing' : ''}"
       aria-label="Cloud sync"
       aria-busy={syncStatus.running}
       aria-describedby={waiting > 0 ? "cloud-waiting" : undefined}
       onclick={handleSync}
     >
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
-      </svg>
+      <!-- While a sync runs the cloud turns into a spinner. A tap during the run still just joins it (see syncNow), so nothing is sent twice. -->
+      {#if syncStatus.running}
+        <Spinner />
+      {:else}
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+        </svg>
+      {/if}
       {#if waiting > 0}
         <span class="count" aria-hidden="true" data-count={waiting}>{waitingText}</span>
       {/if}
@@ -190,6 +196,9 @@
   .app-header :global(.has-badge) {
     position: relative;
     overflow: visible;
+  }
+  .app-header :global(.is-syncing) {
+    cursor: progress;
   }
   /* the red ball: how many changes have not gone up yet (99+ at most) */
   .count {

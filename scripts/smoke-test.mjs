@@ -496,6 +496,25 @@ function syncScenarios() {
       ],
     },
     {
+      name: "sync — the cloud button turns into a spinner while a sync runs",
+      path: "/",
+      seed: [],
+      storage: { "midnote:samples-decided": "examples-decided", "midnote:sync-auto": "on" },
+      online: { users: [A_USER], sync: { delayMs: 3000 } },
+      steps: [
+        { click: "Cloud sync" },
+        { expectSelector: 'input[aria-label="Email"]' },
+        ...fillSignIn(A_USER.email, A_USER.password),
+        { wait: 1700 },
+        { click: "Cloud sync" }, // starts a run, or joins the sign-in one already going: either way one is running now (each request takes 3 s here)
+        { wait: 300 },
+        { expectSelector: '[aria-label="Cloud sync"].is-syncing svg.spinner' },
+        { wait: 14000 }, // the notes step, the settings step and the pictures step, 3 s each, with room to spare
+        { expectNoSelector: '[aria-label="Cloud sync"].is-syncing' },
+        { expectSelector: '[aria-label="Cloud sync"] svg:not(.spinner)' },
+      ],
+    },
+    {
       name: "sync — manual by default: nothing is asked of the server until the person taps",
       path: "/",
       seed: [syncNote("n-local", "Phone only note", T_MID)],
@@ -3257,6 +3276,28 @@ const OW_PPTX_B64 = "UEsDBBQAAAAIAO4JcF3HHBc8CgAAAAgAAAATAAAAW0NvbnRlbnRfVHlwZXN
 
 const SCENARIOS = [
   { name: "home / list page", path: "/", seed: SEED_ENTRIES },
+  // Round: the floating + on the landing page (adds without scrolling back to the top; follows the tab; the Folders tab opens its own Add menu)
+  {
+    name: "landing — the floating + starts a new note without scrolling back up",
+    path: "/",
+    seed: SEED_ENTRIES,
+    steps: [{ expectSelector: '[aria-label="Quick add note"]' }, { click: "Quick add note" }, { expectSelector: '[aria-label="Note title"]' }],
+  },
+  {
+    name: "landing — the floating + follows the tab and opens the Add menu on Folders",
+    path: "/",
+    seed: SEED_ENTRIES,
+    steps: [
+      { clickText: "Todos" },
+      { expectSelector: '[aria-label="Quick add todo"]' },
+      { clickText: "Boards" },
+      { expectSelector: '[aria-label="Quick add board"]' },
+      { clickText: "Folders" },
+      { expectNoSelector: '[aria-label="Quick add board"]' },
+      { click: "Quick add" },
+      { expectSelector: '[aria-label="New folder here"]' },
+    ],
+  },
   { name: "note — new", path: "/note/new", seed: SEED_ENTRIES },
   { name: "note — existing", path: `/note/${NOTE_ID}`, seed: SEED_ENTRIES, clickAriaLabel: "Save" },
   { name: "todo — new", path: "/todo/new", seed: SEED_ENTRIES },

@@ -6,6 +6,7 @@
   import { goto } from "$app/navigation";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import Button from "$lib/components/ui/Button/Button.svelte";
+  import AddFab from "$lib/components/ui/AddFab/AddFab.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
   import FolderGlyph from "./FolderGlyph.svelte";
   import FolderEditSheet from "./FolderEditSheet.svelte";
@@ -27,6 +28,8 @@
 
   // ---- search: across every folder and item (not only the open folder), by name or tag
   let query = $state("");
+  // the round + hides while the search box has the keyboard up
+  let searchFocused = $state(false);
   const searching = $derived(normalizeQuery(query) !== "");
   const found = $derived(searchFolderView(view, query, (id) => Date.parse(entryOf(id)?.lastModified ?? "") || 0));
   const hasAnything = $derived(view.byId.size > 0);
@@ -241,7 +244,7 @@
 
   {#if hasAnything}
     <div class="search">
-      <input class="search-input" type="search" aria-label="Search folders" placeholder="Search folders and items" autocomplete="off" bind:value={query} />
+      <input class="search-input" type="search" aria-label="Search folders" placeholder="Search folders and items" autocomplete="off" bind:value={query} onfocus={() => (searchFocused = true)} onblur={() => (searchFocused = false)} />
       {#if query !== ""}<button type="button" class="clear" aria-label="Clear search" onclick={() => (query = "")}>✕</button>{/if}
     </div>
   {/if}
@@ -345,6 +348,11 @@
     <Button variant="outline" size="sm" onclick={() => requestMove([...selectedIds], exitSelect)} aria-label="Move to folder">Move</Button>
     <Button variant="outline" size="sm" disabled={selectionHasLocked} onclick={() => (confirmDelete = true)} aria-label="Delete" title={selectionHasLocked ? "Unlock or deselect the locked item to delete" : "Delete selected"}>Delete</Button>
   </div>
+{/if}
+
+<!-- The floating + opens the same Add menu as "+ New" at the top, so adding never needs a scroll back up. -->
+{#if !selectMode && !searchFocused}
+  <AddFab label="Quick add" onclick={() => (newMenuOpen = true)} />
 {/if}
 
 <Sheet bind:open={newMenuOpen} side="bottom" title={current ? "Add to this folder" : "Add"}>

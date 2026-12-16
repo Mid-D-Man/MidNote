@@ -7,6 +7,7 @@
   import { boardParts } from "$lib/utils/aiBoardLayout";
   import Button from "$lib/components/ui/Button/Button.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
+  import AddFab from "$lib/components/ui/AddFab/AddFab.svelte";
   import SelectionActionBar from "$lib/components/shared/SelectionActionBar/SelectionActionBar.svelte";
   import CardOverflowMenu from "$lib/components/shared/CardOverflowMenu/CardOverflowMenu.svelte";
   import LockBadge from "$lib/components/shared/LockBadge/LockBadge.svelte";
@@ -48,6 +49,8 @@
   // the tags the list is filtered by: an entry has to carry ALL of them (its own and its folders')
   let pickedTags = $state<string[]>([]);
   let searchQuery = $state("");
+  // the round + hides while the search box has the keyboard up (it would float over the keys)
+  let searchFocused = $state(false);
   let sortBy = $state<"recent" | "alphabetical" | "bookmarked">("recent");
 
   // Long-press multi-select — see NoteCard.svelte / SelectionActionBar.svelte.
@@ -583,6 +586,8 @@
             aria-label="Search {activeView}"
             placeholder="Search {activeView}..."
             bind:value={searchQuery}
+            onfocus={() => (searchFocused = true)}
+            onblur={() => (searchFocused = false)}
           />
         </div>
         <div class="controls">
@@ -943,6 +948,11 @@
     </div>
   </main>
 
+  <!-- Notes, Todos and Boards: the + makes a new one of the tab you are on. (The Folders tab has its own + with its Add menu.) -->
+  {#if !selectMode && activeView !== "folders" && !searchFocused}
+    <AddFab label="Quick add {itemNoun.toLowerCase()}" onclick={() => goto(newRoute)} />
+  {/if}
+
   {#if selectMode}
     <SelectionActionBar
       selectedCount={selectedIds.size}
@@ -1028,7 +1038,8 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: var(--space-5) var(--space-4);
+    /* room under the last card for the floating + (56px and its margin) */
+    padding: var(--space-5) var(--space-4) calc(var(--space-5) + 72px);
   }
   .inner {
     max-width: 760px;
