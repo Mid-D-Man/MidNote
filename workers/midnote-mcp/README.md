@@ -27,8 +27,10 @@ creates, changes or deletes anything). Two of them are enforced by the connector
 
 1. **No duplicate notes.** `create_note` looks for a live note with the same name (ignoring a trailing ` vN`, capitals and spacing) and
    refuses, pointing at the existing note: new information goes into it with `update_note`.
-2. **A version number in the name.** `create_note` makes `Plan` into `Plan v1`; `update_note` bumps `Plan v2` to `Plan v3` (a name with no
-   version counts as v1). Only a change to the title or text bumps it; moving a note or retagging it does not.
+2. **A version number in the name.** `create_note` makes `Plan` into `Plan v1`. `update_note` with new text bumps `Plan v2` to `Plan v3`
+   (a name with no version counts as v1). A rename on its own keeps the version, so an older version can be marked for deletion by putting
+   the marker at the front: `DELETE Plan v1`. A rename or a move also leaves the tags alone; `AI Generated` is only added when Claude
+   writes the text (or the tags are set).
 
 These apply to **notes** only, as the rules are written. Any further rule the person adds to that note is followed by Claude reading it; a rule
 that must be enforced in code goes in `tools.ts`.
@@ -94,7 +96,7 @@ Try: "What's in my MidNote?", "Find my notes about dragons", "Make a todo for to
 
 ## Development
 
-* `node scripts/test-mcp-worker.mjs`: 61 tests, no network, no database (Supabase faked). It also checks that the text Claude writes becomes
+* `node scripts/test-mcp-worker.mjs`: 63 tests, no network, no database (Supabase faked). It also checks that the text Claude writes becomes
   the **same HTML** as the app's own `aiTextToHtml`.
 * The entries the Worker creates and changes are typed with the app's own `Note` / `Todo` / `Board` types (`src/entry.ts` imports
   `src/lib/types/entry.ts`) and a board is laid out with the app's own `src/lib/utils/aiBoardLayout.ts`, so a change to those stops the Worker compiling instead of writing rows the phone would reject:

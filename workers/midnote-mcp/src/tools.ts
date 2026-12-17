@@ -202,13 +202,13 @@ const TOOLS: Array<ToolDef & { needs: Scope }> = [
     name: "update_note",
     title: "Change a note (new version)",
     description:
-      "Override an existing note with new content instead of making a new note (the person's rule). When the title or text changes, the version in the name goes up by one ('Plan v2' becomes 'Plan v3'; a name with no version counts as v1). Read the note with get_entry first and pass its 'Updated' value as expected_version. The whole text is replaced, so send the complete new text. A note with several pages must be edited on the phone. Only the cloud copy changes: if the person edited this note on the phone and has not synced yet, that edit can be lost, so when in doubt ask them to sync first. The change reaches the phone on its next sync.",
+      "Override an existing note with new content instead of making a new note (the person's rule). When you replace the text, the version in the name goes up by one ('Plan v2' becomes 'Plan v3'; a name with no version counts as v1). A rename on its own keeps the version, so to mark an older version for deletion put the marker at the FRONT and leave the version at the end ('Plan v1' becomes 'DELETE Plan v1'). Read the note with get_entry first and pass its 'Updated' value as expected_version. The whole text is replaced, so send the complete new text. A note with several pages must be edited on the phone. Only the cloud copy changes: if the person edited this note on the phone and has not synced yet, that edit can be lost, so when in doubt ask them to sync first. The change reaches the phone on its next sync.",
     inputSchema: {
       type: "object",
       properties: {
         id: ENTRY_ID,
         expected_version: VERSION,
-        title: { type: "string", maxLength: TITLE_MAX, description: "A new name (leave out the version, it is set for you). Leave out to keep the name." },
+        title: { type: "string", maxLength: TITLE_MAX, description: "A new name. With new text the version is set for you (it goes up by one). On its own a rename keeps the version: a trailing 'v3' you write is kept, otherwise the note's current version stays. Leave out to keep the name." },
         content: { type: "string", maxLength: NOTE_TEXT_MAX, description: "The complete new text (plain text or light Markdown). Leave out to keep the text." },
         folder_id: CHANGE_FOLDER,
         tags: CHANGE_TAGS,
@@ -606,19 +606,23 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
         const changes: Record<string, unknown> = {};
         const now = splitVersion(asStr(e.title));
         let newTitle = asStr(e.title);
-        const textChanges = title !== undefined || content !== undefined;
-        if (textChanges) {
-          const base = splitVersion(typeof title === "string" ? title : asStr(e.title)).base;
+        if (title !== undefined || content !== undefined) {
+          const given = typeof title === "string" ? splitVersion(title) : null;
+          const base = given ? given.base : now.base;
+          // New text is the next version. A rename alone keeps the version: the one written at the end of the new name, else the one it has now
+          // (so an older version can be marked "DELETE Plan v1" without it turning into v2).
+          const n = content !== undefined ? (now.n ?? 1) + 1 : (given?.n ?? now.n ?? 1);
           if (base.toLowerCase() !== now.base.toLowerCase()) {
             const found = await call(ctx, "midnote_mcp_find_notes", { p_base: base });
             const other = (Array.isArray(found?.items) ? found.items : []).filter((i: any) => asStr(i.id) !== got.id);
             if (other.length) return fail(`Another note is already called "${asStr(other[0].title)}" (id ${asStr(other[0].id)}). The person's rule is never to duplicate: pick a different name, or put the text into that note.`);
           }
-          newTitle = withVersion(base, (now.n ?? 1) + 1);
+          newTitle = withVersion(base, n);
           changes.title = newTitle;
         }
         if (typeof content === "string") changes.content = noteHtml(content);
-        if (textChanges || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
+        // "AI Generated" says the text came from the AI: a rename or a move leaves the tags alone
+        if (content !== undefined || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
         if (where.parentId !== undefined) changes.parentId = where.parentId;
 
         const done = await modify(ctx, got.id, got.expected, "update", changes);
@@ -646,7 +650,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
           const cats: string[] = Array.isArray(e.categories) ? e.categories.filter((c: unknown): c is string => typeof c === "string") : [];
           changes.steps = replaceSteps(old, cats.length ? cats : ["Steps"], steps, ctx.uuid);
         }
-        if (title !== undefined || steps !== undefined || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
+        if (steps !== undefined || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
         if (where.parentId !== undefined) changes.parentId = where.parentId;
 
         const done = await modify(ctx, got.id, got.expected, "update", changes);
@@ -693,7 +697,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
           changes.nodes = next.nodes;
           changes.edges = next.edges;
         }
-        if (title !== undefined || boardChange || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
+        if (boardChange || where.tags !== undefined) changes.tags = ensureAi(where.tags ?? tagsOf(e));
         if (where.parentId !== undefined) changes.parentId = where.parentId;
 
         const done = await modify(ctx, got.id, got.expected, "update", changes);

@@ -560,9 +560,26 @@ await test("update_note: only tags / folder given: no new version, no text touch
   assert.equal(r3.json.result.isError, true);
   assert.equal(modifyCall(r3), undefined);
 });
-await test("update_note: a rename keeps counting versions, and is refused when another note already has that name", async () => {
+await test("update_note: a rename alone keeps the version (the one written, else the current one); new text is what bumps it", async () => {
   const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "Roadmap v1" });
-  assert.equal(modifyCall(r).body.p_changes.title, "Roadmap v3");
+  assert.equal(modifyCall(r).body.p_changes.title, "Roadmap v1");
+  assert.deepEqual(Object.keys(modifyCall(r).body.p_changes), ["title"]); // no text touched, and no AI Generated tag on a rename
+  const r1 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "Roadmap" });
+  assert.equal(modifyCall(r1).body.p_changes.title, "Roadmap v2"); // keeps its current version
+  const r2 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "Roadmap v1", content: "new" });
+  assert.equal(modifyCall(r2).body.p_changes.title, "Roadmap v3"); // new text: always the next version, whatever the title says
+  assert.deepEqual(modifyCall(r2).body.p_changes.tags, ["work", "AI Generated"]);
+});
+await test("update_note: marking an older version for deletion (the marker in front) keeps its own version number and its tags", async () => {
+  const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "DELETE Plan v2" });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Updated note "DELETE Plan v2"/);
+  assert.deepEqual(modifyCall(r).body.p_changes, { title: "DELETE Plan v2" });
+  const r2 = await rw("update_note", { id: "n4", expected_version: "2026-12-06T10:00:00Z", title: "DELETE Old notes" });
+  assert.deepEqual(modifyCall(r2).body.p_changes, { title: "DELETE Old notes v1" }); // no version yet counts as v1
+  assert.equal(r2.sb.state.calls.filter((c) => c.fn === "midnote_mcp_find_notes").length, 1); // the new name is checked for a clash
+});
+await test("update_note: a rename is refused when another note already has that name, but the note itself is not a clash", async () => {
   const sb = fakeSupabase();
   sb.state.findItems = [{ id: "other", title: "Roadmap v5", lastModified: "2026-12-01T00:00:00Z" }];
   const r2 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "Roadmap" }, { sb });
@@ -570,10 +587,10 @@ await test("update_note: a rename keeps counting versions, and is refused when a
   assert.match(text(r2), /Roadmap v5/);
   assert.equal(modifyCall(r2), undefined);
   const sb3 = fakeSupabase();
-  sb3.state.findItems = [{ id: "n3", title: "Plan v2", lastModified: "2026-12-05T10:00:00Z" }]; // itself is not a clash
+  sb3.state.findItems = [{ id: "n3", title: "Plan v2", lastModified: "2026-12-05T10:00:00Z" }];
   const r3 = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", title: "plan" }, { sb: sb3 });
   assert.equal(r3.json.result.isError, false, text(r3));
-  assert.equal(modifyCall(r3).body.p_changes.title, "plan v3");
+  assert.equal(modifyCall(r3).body.p_changes.title, "plan v2");
 });
 await test("update_note: refused BEFORE the database when the version is stale, the note is locked, in the Trash, multi-page, the wrong kind, or there is nothing to change", async () => {
   const cases = [
@@ -619,8 +636,7 @@ await test("update_todo: the list is replaced; a step with the same title keeps 
 });
 await test("update_todo: a title alone changes only the title (no version rule for todos); empty steps are refused", async () => {
   const r = await rw("update_todo", { id: "t1", expected_version: "2026-12-01T09:00:00Z", title: "  Release   v2 " });
-  assert.equal(modifyCall(r).body.p_changes.title, "Release v2");
-  assert.equal(modifyCall(r).body.p_changes.steps, undefined);
+  assert.deepEqual(modifyCall(r).body.p_changes, { title: "Release v2" });
   const bad = await rw("update_todo", { id: "t1", expected_version: "2026-12-01T09:00:00Z", steps: [] });
   assert.equal(bad.json.result.isError, true);
   assert.equal(modifyCall(bad), undefined);
