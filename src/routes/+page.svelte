@@ -662,11 +662,6 @@
         <div class="swipe-area" {...swipeAreaHandlers}>
           <div class="section-header">
             <h2>All {itemNoun}s{selectedTags.length > 0 ? ` — ${selectedTags.join(", ")}` : ""}</h2>
-            {#if !selectMode}
-              <Button onclick={() => goto(newRoute)}>
-                + New {itemNoun}
-              </Button>
-            {/if}
           </div>
 
           {#if sortedItems.length === 0}
