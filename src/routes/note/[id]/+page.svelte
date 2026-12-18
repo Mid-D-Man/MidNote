@@ -30,6 +30,7 @@
   import { readBarLift } from "$lib/stores/readAloud.svelte";
   import ReadingView from "$lib/components/notes/ReadingView/ReadingView.svelte";
   import { getReadingFormat, setReadingFormat } from "$lib/stores/readingView.svelte";
+  import { startsInReading, clearStartInReading } from "$lib/stores/openWith.svelte";
   import { detectFormat, rawNoteText, type ReadingFormat } from "$lib/utils/readingFormat";
   import { saveEntry } from "$lib/stores/entries.svelte";
   import { changedSince, snapshotOf } from "$lib/utils/entryChanged";
@@ -194,6 +195,7 @@
   function toggleReading() {
     reading = !reading;
     breadcrumb(`note page: reading view ${reading ? "on" : "off"}`);
+    if (!reading) clearStartInReading(note.id); // the person chose to edit: later opens are normal
     if (reading) {
       // what this note is read as: what was chosen (or set by Open with) for it, else what the text itself says, else Markdown
       readingFormat = getReadingFormat(note.id) ?? detectFormat(rawNoteText(note.content)) ?? "markdown";
@@ -240,6 +242,7 @@
     window.addEventListener("pagehide", saveOnPagehide);
     const autosaveTimer = setInterval(autosaveTick, AUTOSAVE_MS);
     return () => {
+      if (note) clearStartInReading(note.id); // leaving a note that was made from a file: the next open is a normal one
       clearInterval(autosaveTimer);
       document.removeEventListener("visibilitychange", saveIfHidden);
       window.removeEventListener("pagehide", saveOnPagehide);
@@ -306,6 +309,13 @@
         savedSnapshot = openedSnapshot;
         syncToken = untrack(() => syncToken) + 1;
         breadcrumb(`note: loaded ${id}`);
+        // made from a file a moment ago: it opens as a page to read. Only writes (no state is read), so this effect stays safe;
+        // the flag is kept (not used up) because this runs once from mount and once from the effect, and both must agree.
+        if (startsInReading(existing.id)) {
+          readingFormat = getReadingFormat(existing.id) ?? detectFormat(rawNoteText(untrack(() => existing.content))) ?? "markdown";
+          reading = true;
+          breadcrumb("note page: opened in reading view (made from a file)");
+        }
       } else {
         breadcrumb(`note: ${id} not found or wrong type, redirecting home`);
         goto("/");

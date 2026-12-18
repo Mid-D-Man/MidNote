@@ -284,6 +284,20 @@ export function dismissOpenFile(): void {
   openWith.file = null;
 }
 
+// Notes made from a FILE (not from selected text) open in Reading view the first time: they are something to read, not to type into.
+// A plain Set, not $state: the note page asks while it loads, and reading it must never become a dependency of that effect.
+const startInReading = new Set<string>();
+
+/** Should this note open in Reading view right now (it was just made from a file)? Does not use it up. */
+export function startsInReading(id: string): boolean {
+  return startInReading.has(id);
+}
+
+/** The note has been opened out of Reading view by the person (or left): from now on it opens like any other. */
+export function clearStartInReading(id: string): void {
+  startInReading.delete(id);
+}
+
 /** Makes a note from the open text, Word, PowerPoint or PDF file and closes the sheet. Returns the note's id, or null. */
 export function createNoteFromOpenFile(): string | null {
   const f = openWith.file;
@@ -297,6 +311,7 @@ export function createNoteFromOpenFile(): string | null {
   // (a Word / PowerPoint / PDF file is read as that: by what it was found to be, not by what its name says)
   const asFormat = f.kind === "docx" || f.kind === "pptx" || f.kind === "pdf" ? f.kind : formatFromExtension(f.name);
   if (asFormat) setReadingFormat(n.id, asFormat);
+  if (f.source !== "selection") startInReading.add(n.id);
   breadcrumb(`open with: note created from ${f.kind} file (${f.text.length} chars${f.images?.length ? `, ${f.images.length} pictures` : ""})`);
   const pictures = f.images;
   openWith.file = null;

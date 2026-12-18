@@ -1,8 +1,10 @@
-// A Svelte action: pinching two fingers on a code block zooms the code (the size itself comes from utils/codeZoom.ts).
-// The browser's own page zoom is not used; this changes only the code, and only when BOTH fingers started on a code block, so
-// scrolling and pinching over ordinary text does nothing. The size is shown live (onZoom) and remembered once, when the
-// fingers lift (onEnd), not on every move.
+// Svelte actions for the two-finger pinch in Reading view. The browser's own page zoom is not used.
+//   pinchOnCode  both fingers started on a code block -> the code size (utils/codeZoom.ts)
+//   pinchOnText  neither finger started on a code block -> the text size (utils/textZoom.ts)
+// A pinch with one finger on code and one off it does nothing, and neither does scrolling with one finger. The size is shown live
+// (onZoom) and remembered once, when the fingers lift (onEnd), not on every move.
 import { pinchZoom } from "$lib/utils/codeZoom";
+import { pinchTextZoom } from "$lib/utils/textZoom";
 
 export interface PinchOptions {
   /** The size right now. */
@@ -28,12 +30,12 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 }
 
-export function pinchOnCode(node: HTMLElement, options: PinchOptions) {
+function pinchAction(node: HTMLElement, options: PinchOptions, accepts: (a: Point, b: Point) => boolean, scale: (startZoom: number, startDistance: number, distance: number) => number) {
   let opts = options;
   let start: { distance: number; zoom: number } | null = null;
 
   function onStart(e: TouchEvent) {
-    if (e.touches.length === 2 && onCode(e.touches[0]) && onCode(e.touches[1])) {
+    if (e.touches.length === 2 && accepts(e.touches[0], e.touches[1])) {
       start = { distance: distance(e.touches[0], e.touches[1]), zoom: opts.get() };
     } else if (e.touches.length > 2) {
       start = null;
@@ -42,7 +44,7 @@ export function pinchOnCode(node: HTMLElement, options: PinchOptions) {
   function onMove(e: TouchEvent) {
     if (!start || e.touches.length !== 2) return;
     if (e.cancelable) e.preventDefault(); // this is a zoom, not a scroll
-    opts.onZoom(pinchZoom(start.zoom, start.distance, distance(e.touches[0], e.touches[1])));
+    opts.onZoom(scale(start.zoom, start.distance, distance(e.touches[0], e.touches[1])));
   }
   function onEnd(e: TouchEvent) {
     if (start && e.touches.length < 2) {
@@ -66,4 +68,12 @@ export function pinchOnCode(node: HTMLElement, options: PinchOptions) {
       node.removeEventListener("touchcancel", onEnd);
     },
   };
+}
+
+export function pinchOnCode(node: HTMLElement, options: PinchOptions) {
+  return pinchAction(node, options, (a, b) => onCode(a) && onCode(b), pinchZoom);
+}
+
+export function pinchOnText(node: HTMLElement, options: PinchOptions) {
+  return pinchAction(node, options, (a, b) => !onCode(a) && !onCode(b), pinchTextZoom);
 }

@@ -3,6 +3,7 @@
 // The format list, the guessing and the drawing are in utils/readingFormat.ts.
 import { isFormat, type ReadingFormat } from "$lib/utils/readingFormat";
 import { clampZoom, parseZoom, ZOOM_DEFAULT } from "$lib/utils/codeZoom";
+import { clampTextZoom, parseTextZoom, TEXT_ZOOM_DEFAULT } from "$lib/utils/textZoom";
 
 const KEY = "midnote:reading-formats";
 /** At most this many notes are remembered; the oldest choices are forgotten first. */
@@ -77,4 +78,40 @@ export function saveCodeZoom(): void {
 export function setCodeZoom(zoom: number): void {
   previewCodeZoom(zoom);
   saveCodeZoom();
+}
+
+// How big the ordinary text (not code) is drawn in Reading view (A- / A+ in the bottom bar, or a two-finger pinch anywhere that
+// is not a code block). One size for the whole phone, kept between visits; the note's own font size is never changed.
+// The rules are in utils/textZoom.ts.
+const TEXT_ZOOM_KEY = "midnote:reading-text-zoom";
+
+function loadTextZoom(): number {
+  try {
+    if (typeof localStorage === "undefined") return TEXT_ZOOM_DEFAULT;
+    return parseTextZoom(localStorage.getItem(TEXT_ZOOM_KEY));
+  } catch {
+    return TEXT_ZOOM_DEFAULT;
+  }
+}
+
+export const textZoom = $state<{ value: number }>({ value: loadTextZoom() });
+
+/** Shows a size right away without remembering it yet (used while two fingers are still moving). */
+export function previewTextZoom(zoom: number): void {
+  textZoom.value = clampTextZoom(zoom);
+}
+
+/** Remembers the size now showing. */
+export function saveTextZoom(): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(TEXT_ZOOM_KEY, String(textZoom.value));
+  } catch {
+    /* storage blocked: the size lasts until the page closes */
+  }
+}
+
+/** Sets the size and remembers it (the A- / A+ buttons). */
+export function setTextZoom(zoom: number): void {
+  previewTextZoom(zoom);
+  saveTextZoom();
 }

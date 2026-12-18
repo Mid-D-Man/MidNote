@@ -7,9 +7,10 @@
   import { FORMAT_OPTIONS, blocksForFormat, formatLabel, type ReadingFormat } from "$lib/utils/readingFormat";
   import { loadDocImageMeta, type DocImageMeta } from "$lib/utils/docImageStore";
   import { noteFont } from "$lib/stores/settings.svelte";
-  import { codeZoom, previewCodeZoom, saveCodeZoom, setCodeZoom } from "$lib/stores/readingView.svelte";
+  import { codeZoom, previewCodeZoom, saveCodeZoom, setCodeZoom, textZoom, previewTextZoom, saveTextZoom, setTextZoom } from "$lib/stores/readingView.svelte";
   import { ZOOM_MAX, ZOOM_MIN, blocksHaveCode, stepZoom, zoomPercent } from "$lib/utils/codeZoom";
-  import { pinchOnCode } from "$lib/utils/pinchZoom";
+  import { TEXT_ZOOM_MAX, TEXT_ZOOM_MIN, stepTextZoom, textZoomPercent } from "$lib/utils/textZoom";
+  import { pinchOnCode, pinchOnText } from "$lib/utils/pinchZoom";
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import ReadingBody from "./ReadingBody.svelte";
 
@@ -52,6 +53,10 @@
   // code size: A- / A+ in the bar (only when there is code to size) and a two-finger pinch on a code block
   const zoom = $derived(codeZoom.value);
   const hasCode = $derived(wide || blocksHaveCode(blocks));
+  // text size: A- / A+ in the bar (not for code, JSON or table files, which are all "code") and a two-finger pinch anywhere off the code.
+  // The code keeps its own size, so it is drawn at code size / text size relative to the (scaled) text around it.
+  const tzoom = $derived(textZoom.value);
+  const showText = $derived(!wide);
   let pickerOpen = $state(false);
   function choose(f: ReadingFormat) {
     pickerOpen = false;
@@ -61,8 +66,8 @@
 </script>
 
 <div class="reading-wrap">
-  <div class="scroll" style={bodyStyle} data-testid="reading-scroll" use:pinchOnCode={{ get: () => codeZoom.value, onZoom: previewCodeZoom, onEnd: saveCodeZoom }}>
-    <article class="doc" class:wide data-code-zoom={zoom} style="font-size: {fontSize}px; font-family: {family}; --rv-code-zoom: {zoom}">
+  <div class="scroll" style={bodyStyle} data-testid="reading-scroll" use:pinchOnCode={{ get: () => codeZoom.value, onZoom: previewCodeZoom, onEnd: saveCodeZoom }} use:pinchOnText={{ get: () => textZoom.value, onZoom: previewTextZoom, onEnd: saveTextZoom }}>
+    <article class="doc" class:wide data-code-zoom={zoom} data-text-zoom={tzoom} style="font-size: {fontSize * tzoom}px; font-family: {family}; --rv-code-zoom: {zoom / tzoom}">
       {#if title.trim()}<h1 class="doc-title">{title}</h1>{/if}
       {#key signature}
         <ReadingBody {blocks} />
@@ -80,10 +85,16 @@
       <span class="fmt">{formatLabel(format)}</span>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
     </button>
+    {#if showText}
+      <div class="zoom" role="group" aria-label="Text size ({textZoomPercent(tzoom)})">
+        <button type="button" class="zbtn" aria-label="Smaller text" disabled={tzoom <= TEXT_ZOOM_MIN} onclick={() => setTextZoom(stepTextZoom(tzoom, -1))}>A<span aria-hidden="true">&minus;</span></button>
+        <button type="button" class="zbtn" aria-label="Larger text" disabled={tzoom >= TEXT_ZOOM_MAX} onclick={() => setTextZoom(stepTextZoom(tzoom, 1))}>A<span aria-hidden="true">+</span></button>
+      </div>
+    {/if}
     {#if hasCode}
       <div class="zoom" role="group" aria-label="Code size ({zoomPercent(zoom)})">
-        <button type="button" class="zbtn" aria-label="Smaller code" disabled={zoom <= ZOOM_MIN} onclick={() => setCodeZoom(stepZoom(zoom, -1))}>A<span aria-hidden="true">&minus;</span></button>
-        <button type="button" class="zbtn" aria-label="Larger code" disabled={zoom >= ZOOM_MAX} onclick={() => setCodeZoom(stepZoom(zoom, 1))}>A<span aria-hidden="true">+</span></button>
+        <button type="button" class="zbtn" aria-label="Smaller code" disabled={zoom <= ZOOM_MIN} onclick={() => setCodeZoom(stepZoom(zoom, -1))}>{showText ? "‹›" : "A"}<span aria-hidden="true">&minus;</span></button>
+        <button type="button" class="zbtn" aria-label="Larger code" disabled={zoom >= ZOOM_MAX} onclick={() => setCodeZoom(stepZoom(zoom, 1))}>{showText ? "‹›" : "A"}<span aria-hidden="true">+</span></button>
       </div>
     {/if}
   </div>
