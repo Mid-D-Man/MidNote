@@ -15,10 +15,13 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import java.lang.ref.WeakReference
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /** State shared by the bridge (page side) and the service. */
 object ReaderHub {
@@ -193,6 +196,43 @@ class ReaderBridge(private val context: Context) {
     @JavascriptInterface
     fun sendToBack() {
         ReaderHub.main.post { ReaderHub.activity?.get()?.moveTaskToBack(true) }
+    }
+
+    /**
+     * Opens the phone's own text-to-speech settings: where voice data is downloaded and the speech engine is chosen. The page's
+     * "Get more voices" calls this and reads the voice list again when the person comes back. Returns "1" when a screen opened,
+     * "0" when this phone has none of the screens tried (then the page says where to look). The screen is started from the app's
+     * own screen (so Back returns to MidNote), on the main thread; this call waits for that, a moment at most.
+     */
+    @JavascriptInterface
+    fun openVoiceSettings(): String {
+        val task = FutureTask<Boolean> {
+            val activity = ReaderHub.activity?.get()
+            var opened = false
+            for (action in listOf("com.android.settings.TTS_SETTINGS", Settings.ACTION_SETTINGS)) {
+                if (opened) break
+                try {
+                    val intent = Intent(action)
+                    if (activity != null) {
+                        activity.startActivity(intent)
+                    } else {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }
+                    opened = true
+                } catch (e: Exception) {
+                    Log.w("ReaderBridge", "could not open $action", e)
+                }
+            }
+            opened
+        }
+        ReaderHub.main.post(task)
+        return try {
+            if (task.get(2, TimeUnit.SECONDS)) "1" else "0"
+        } catch (e: Exception) {
+            Log.w("ReaderBridge", "voice settings did not open in time", e)
+            "0"
+        }
     }
 
     /** The last state sent to the page: lets the page catch up after it was paused or reloaded while the service kept reading. */

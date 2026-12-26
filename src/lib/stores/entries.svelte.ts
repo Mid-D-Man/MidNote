@@ -143,6 +143,19 @@ export function purgeEntry(id: string) {
   refresh();
 }
 
+// "Empty Trash": the real, permanent delete of everything in the Trash, in one go (one list refresh, not one per item).
+// Only the Trash view's own "Empty Trash" (behind a confirmation) should ever call this. Returns how many were deleted.
+export function purgeAllTrashed(): number {
+  const ids = getTrashed().map((e) => e.id);
+  for (const id of ids) {
+    storage.deleteEntry(id);
+    cancelReminderSilently(id);
+    void deleteDocImages(id);
+  }
+  if (ids.length > 0) refresh();
+  return ids.length;
+}
+
 export function toggleBookmark(id: string) {
   const entry = entries.find((e) => e.id === id);
   if (!entry) return;

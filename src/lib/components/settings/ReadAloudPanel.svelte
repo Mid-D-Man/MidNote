@@ -1,9 +1,9 @@
 <script lang="ts">
   // Round 37/42 — Settings -> Read aloud (a page since round 42; was a sheet): which voice, how fast, how high, and a
   // sample button. The voices are the ones Android's text-to-speech engine
-  // reports; MidNote can't add voices to that engine, so the sheet says how to
-  // get more (install voice data, or another text-to-speech app, in the
-  // phone's own settings — they appear here afterwards).
+  // reports; MidNote can't add voices to that engine, so "Get more voices" takes the person to the
+  // phone's own text-to-speech settings (install voice data, or another speech engine); when they
+  // come back the list is read again and the new voices are there.
   //
   // The engine may still be starting when this opens, in which case it reports
   // an empty list; "empty AND not ready" is retried a few times, "empty AND
@@ -12,6 +12,7 @@
   import Button from "$lib/components/ui/Button/Button.svelte";
   import { ttsSettings, updateTtsSettings, loadTtsVoices, previewTtsVoice, readAloudSupported } from "$lib/stores/readAloud.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
+  import { canOpenVoiceSettings, openVoiceSettings } from "$lib/utils/nativeReader";
   import { languageChoices, pickLanguage, voicesFor, PITCH_RANGE, RATE_RANGE } from "$lib/utils/speech";
   import type { TtsVoice } from "$lib/utils/ttsBackend";
 
@@ -19,6 +20,10 @@
   let status = $state<"idle" | "loading" | "ready" | "empty" | "unsupported">("idle");
   let language = $state("all");
   let attempt = 0; // invalidates an in-flight load when the page closes or reloads
+
+  let settingsMessage = $state<string | null>(null);
+  let waitingForSettings = false; // set when the phone's settings were opened from here: the list is read again on the way back
+  const canGetMore = $derived(status !== "unsupported" && canOpenVoiceSettings());
 
   const languages = $derived(languageChoices(voices));
   const listed = $derived(voicesFor(voices, language));
@@ -53,10 +58,32 @@
     status = "empty";
   }
 
+  function getMoreVoices() {
+    const r = openVoiceSettings();
+    breadcrumb(`read aloud: phone voice settings ${r}`);
+    if (r === "opened") {
+      settingsMessage = null;
+      waitingForSettings = true;
+    } else {
+      settingsMessage = "Couldn't open the phone's settings. Open Settings → Text-to-speech yourself.";
+    }
+  }
+
+  // back from the phone's settings: read the voice list again (a voice or engine may have been added)
+  function backInApp() {
+    if (!waitingForSettings || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+    waitingForSettings = false;
+    void loadVoices();
+  }
+
   onMount(() => {
     void loadVoices();
+    document.addEventListener("visibilitychange", backInApp);
+    window.addEventListener("focus", backInApp);
     return () => {
       attempt++;
+      document.removeEventListener("visibilitychange", backInApp);
+      window.removeEventListener("focus", backInApp);
     };
   });
 
@@ -72,7 +99,11 @@
         {#if status === "loading"}
           <p class="note">Loading voices…</p>
         {:else if status === "empty"}
-          <p class="note error">No voices found. Install voice data in your phone's Text-to-speech settings, then reopen this.</p>
+          <p class="note error">No voices found. Install voice data in your phone's Text-to-speech settings, then come back.</p>
+          {#if canGetMore}
+            <Button variant="outline" aria-label="Get more voices" onclick={getMoreVoices}>Get more voices</Button>
+            {#if settingsMessage}<p class="note error">{settingsMessage}</p>{/if}
+          {/if}
           <Button variant="outline" aria-label="Refresh voices" onclick={() => void loadVoices()}>Refresh</Button>
         {:else if status === "ready"}
           {#if languages.length > 1}
@@ -134,7 +165,16 @@
         <Button variant="outline" aria-label="Play sample" onclick={() => void previewTtsVoice()}>Play sample</Button>
       </section>
 
-      <p class="note">To add voices, install voice data in your phone's Text-to-speech settings.</p>
+      {#if canGetMore}
+        <section>
+          <h3 class="section-label">More voices</h3>
+          <p class="note">Opens your phone's text-to-speech settings. New voices show up here when you come back.</p>
+          <Button variant="outline" aria-label="Get more voices" onclick={getMoreVoices}>Get more voices</Button>
+          {#if settingsMessage}<p class="note error">{settingsMessage}</p>{/if}
+        </section>
+      {:else}
+        <p class="note">To add voices, install voice data in your phone's Text-to-speech settings.</p>
+      {/if}
     {/if}
   </div>
 

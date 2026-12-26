@@ -17,7 +17,7 @@ const SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
 const SERVER_INFO = { name: "midnote", title: "MidNote", version: SERVER_VERSION };
 
 const INSTRUCTIONS =
-  "MidNote is the person's own notes app. These tools read their notes, todos and boards and, for keys that allow it, add to them, change them and move them to the Trash (nothing is ever deleted for good). " +
+  "MidNote is the person's own notes app. These tools read their notes, todos and boards and, for keys that allow it, add to them, change them and move them to the Trash (nothing is ever deleted for good). They can also make and organise folders, within the limits of the person's plan. " +
   "You see the cloud copy only: what the phone has already synced, so very recent edits may be missing. Locked entries show a title but no content. " +
   "THE PERSON'S RULES: they keep rules for you in a note called 'Claude connector rules' (find it with list_entries). Read it before you create, change or delete anything and follow it exactly, with no exceptions. " +
   "Two of its rules are enforced by the connector itself: a note is never duplicated (a new version goes into the existing note with update_note) and a note's name carries a version number ('Plan v2'). " +

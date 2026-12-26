@@ -2,7 +2,7 @@
   import Sheet from "$lib/components/ui/Sheet/Sheet.svelte";
   import Button from "$lib/components/ui/Button/Button.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog/ConfirmDialog.svelte";
-  import { getTrashed, restoreEntry, purgeEntry } from "$lib/stores/entries.svelte";
+  import { getTrashed, restoreEntry, purgeEntry, purgeAllTrashed } from "$lib/stores/entries.svelte";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import type { Entry } from "$lib/types/entry";
@@ -21,6 +21,9 @@
   // this app (CardOverflowMenu, the three editor headers) — never more
   // than one Sheet/ConfirmDialog pair open at once.
   let pendingPurge: Entry | null = $state(null);
+  // "Empty Trash" asks once for everything (the same dialog shape, shown only while no single "Delete forever" is pending).
+  let confirmEmpty = $state(false);
+  const countLabel = $derived(`${trashed.length} ${trashed.length === 1 ? "item" : "items"}`);
 
   function typeLabel(entry: Entry): string {
     return entry.type === "regular" ? "Note" : entry.type === "todo" ? "Todo" : entry.type === "folder" ? "Folder" : "Board";
@@ -48,6 +51,13 @@
     pendingPurge = entry;
   }
 
+  function handleEmptyConfirmed() {
+    const n = purgeAllTrashed();
+    breadcrumb(`trash: emptied, ${n} deleted for good`);
+    pushToast({ title: "Trash emptied", description: `${n} ${n === 1 ? "item" : "items"} deleted for good.`, variant: "destructive" });
+    confirmEmpty = false;
+  }
+
   function handlePurgeConfirmed() {
     if (!pendingPurge) return;
     breadcrumb(`trash: delete forever confirmed, id=${pendingPurge.id}`);
@@ -63,6 +73,10 @@
   {#if trashed.length === 0}
     <p class="empty">Trash is empty.</p>
   {:else}
+    <div class="bulk">
+      <span class="count">{countLabel}</span>
+      <Button variant="outline" size="sm" aria-label="Empty Trash" onclick={() => (confirmEmpty = true)}>Empty Trash</Button>
+    </div>
     <ul class="trash-list">
       {#each trashed as entry (entry.id)}
         <li class="trash-row">
@@ -91,6 +105,16 @@
 </Sheet>
 
 <ConfirmDialog
+  open={confirmEmpty}
+  title="Empty the Trash?"
+  description="All {countLabel} will be deleted for good. This can't be undone."
+  confirmLabel="Empty Trash"
+  danger
+  onconfirm={handleEmptyConfirmed}
+  oncancel={() => (confirmEmpty = false)}
+/>
+
+<ConfirmDialog
   open={pendingPurge !== null}
   title="Delete forever?"
   description="This can't be undone — {pendingPurge?.title || 'this item'} will be gone for good."
@@ -105,6 +129,17 @@
     font-size: 13px;
     color: var(--text-faint);
     margin: 0 0 var(--space-3);
+  }
+  .bulk {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-2);
+  }
+  .count {
+    font-size: 13px;
+    color: var(--text-lo);
   }
   .empty {
     font-size: 14px;

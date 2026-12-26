@@ -221,7 +221,7 @@ if (process.env.SMOKE_COPY === "fake") {
 // Round 37/41: a recording stand-in for the phone's speech engine (the real one is
 // tauri-plugin-tts, Android only). SMOKE_TTS=fake -> every call is pushed onto
 // globalThis.__ttsCalls as a string: "speak:<queue>:<voiceId|default>:<rate>:<text>",
-// "stop". Voices: two English, one French.
+// "stop", "getVoices". Voices: two English, one French.
 // It behaves like the real engine: a "flush" speak cuts off whatever is playing, an
 // "add" speak waits its turn, each piece takes PIECE_MS to say, and start / finish /
 // cancel events are announced with the id speak() returned. SMOKE_TTS=fake-noevents
@@ -266,7 +266,7 @@ if (process.env.SMOKE_TTS === "fake" || process.env.SMOKE_TTS === "fake-noevents
       };
     },
     supported: () => true,
-    getVoices: async () => ({
+    getVoices: async () => (calls.push("getVoices"), {
       ready: true,
       voices: [
         { id: "en-us-x-aaa-local", name: "English (United States) · aaa · Local", language: "en-US" },
@@ -302,7 +302,7 @@ if (process.env.SMOKE_OPEN_LINKS) {
 // Round T (background read-aloud): a stand-in for window.MidNoteReader, the Android service's door
 // (src-tauri/android-reader/kotlin/ReaderBridge.kt). SMOKE_NATIVE_READER = { state?: {...} } (JSON; `state` is what the service
 // reports when the page asks, e.g. a reading that was already going on). Every call is pushed onto globalThis.__readerCalls as
-// text ("start:<id>:<title>:<pieces>:<index>:<voice>:<rate>:<pitch>", "pause", "seek:3", ...); the pieces sent are kept in
+// text ("start:<id>:<title>:<pieces>:<index>:<voice>:<rate>:<pitch>", "pause", "seek:3", "openVoiceSettings", ...); the pieces sent are kept in
 // globalThis.__readerPieces. The step `readerEvent: {...}` plays the service's side: it sends one state event to the page.
 if (process.env.SMOKE_NATIVE_READER) {
   const cfg = JSON.parse(process.env.SMOKE_NATIVE_READER);
@@ -330,6 +330,16 @@ if (process.env.SMOKE_NATIVE_READER) {
     previous: () => calls.push("previous"),
     settings: (v, r, p) => calls.push(`settings:${v}:${r}:${p}`),
     sendToBack: () => calls.push("sendToBack"),
+    // "more voices": opens the phone's text-to-speech settings. cfg.voiceSettings = "0" -> the phone has no such screen;
+    // cfg.noVoiceSettings -> an older build without the method
+    ...(cfg.noVoiceSettings
+      ? {}
+      : {
+          openVoiceSettings: () => {
+            calls.push("openVoiceSettings");
+            return cfg.voiceSettings ?? "1";
+          },
+        }),
     state: () => last,
   };
 }
@@ -1025,6 +1035,9 @@ if (STEPS.length > 0 && errors.length === 0) {
         errors.push(new Error(`${where}: expected ${step.expectDownloadCount} download(s), got ${w.__downloads.length} (${w.__downloads.map((x) => x.name).join(", ")}).`));
         break;
       }
+    } else if (step.fireEvent) {
+      // the page comes back to the front (e.g. from the phone's settings): `focus` on the window
+      w.dispatchEvent(new w.Event(step.fireEvent));
     } else if (step.expectGlobalIncludes || step.expectGlobalCount) {
       // Round 31: inspect a recording array on globalThis (e.g. the fake
       // reminder backend's __reminderCalls).

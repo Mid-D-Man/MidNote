@@ -62,6 +62,7 @@ Object.assign(DB.get, {
   n5: { ok: true, found: true, id: "n5", type: "regular", lastModified: "2026-12-06T11:00:00Z", folderTitle: null, entry: entry({ id: "n5", title: "Two pages", content: "<div>a</div>", pages: [{ id: "p", name: null, content: "<div>b</div>" }] }) },
   tr1: { ok: true, found: true, id: "tr1", type: "regular", lastModified: "2026-12-07T10:00:00Z", folderTitle: null, entry: entry({ id: "tr1", title: "Binned", content: "<div>x</div>", pages: [], deletedAt: "2026-12-07T10:00:00.000Z" }) },
   fo1: { ok: true, found: true, id: "fo1", type: "folder", lastModified: "2026-12-07T10:00:00Z", folderTitle: null, entry: entry({ id: "fo1", type: "folder", title: "Characters" }) },
+  fo2: { ok: true, found: true, id: "fo2", type: "folder", lastModified: "2026-12-08T10:00:00Z", folderTitle: null, entry: entry({ id: "fo2", type: "folder", title: "Old ideas", deletedAt: "2026-12-08T10:00:00.000Z" }) },
   t1: { ok: true, found: true, id: "t1", type: "todo", lastModified: "2026-12-01T09:00:00Z", folderTitle: null, entry: entry({ id: "t1", type: "todo", title: "Release plan", tags: ["work"], categories: ["Steps"], steps: [STEP_A, STEP_B], annotations: [{ title: "Heads up", content: "beware the cache" }] }) },
   b1: {
     ok: true, found: true, id: "b1", type: "board", lastModified: "2026-12-02T09:00:00Z", folderTitle: null,
@@ -71,7 +72,17 @@ Object.assign(DB.get, {
 
 /** Builds a fake fetch. `state.calls` records every request; `state.createReply` / `state.down` steer the answers. */
 function fakeSupabase() {
-  const state = { calls: [], createReply: { ok: true }, findItems: [], modifyReply: { ok: true, lastModified: "2026-12-10T12:00:00Z" }, down: false, revokeAfterAuth: false };
+  const state = {
+    calls: [],
+    createReply: { ok: true },
+    findItems: [],
+    modifyReply: { ok: true, lastModified: "2026-12-10T12:00:00Z" },
+    tagRoom: { ok: true, plan: "free", limit: 20, used: 2 },
+    folderCreateReply: { ok: true },
+    folderModifyReply: { ok: true, lastModified: "2026-12-10T12:00:00Z", affected: 1 },
+    down: false,
+    revokeAfterAuth: false,
+  };
   const fetch = async (input, init) => {
     const body = JSON.parse(init.body);
     const fn = String(input).split("/rpc/")[1];
@@ -87,6 +98,9 @@ function fakeSupabase() {
     if (fn === "midnote_mcp_create") return json(state.createReply);
     if (fn === "midnote_mcp_find_notes") return json({ ok: true, items: state.findItems });
     if (fn === "midnote_mcp_modify") return json(state.modifyReply);
+    if (fn === "midnote_mcp_tag_room") return json(state.tagRoom);
+    if (fn === "midnote_mcp_folder_create") return json(state.folderCreateReply);
+    if (fn === "midnote_mcp_folder_modify") return json(state.folderModifyReply);
     return new Response("nope", { status: 404 });
   };
   return { fetch, state };
@@ -199,9 +213,9 @@ await test("legacy notification: 202 with no body", async () => {
   assert.equal(r.status, 202);
   assert.equal(r.text, "");
 });
-await test("legacy tools/list: six for a read+create key, only the three readers for a read-only key", async () => {
+await test("legacy tools/list: seven for a read+create key, only the three readers for a read-only key", async () => {
   const full = await legacy("tools/list");
-  assert.deepEqual(full.json.result.tools.map((t) => t.name), ["overview", "list_entries", "get_entry", "create_note", "create_todo", "create_board"]);
+  assert.deepEqual(full.json.result.tools.map((t) => t.name), ["overview", "list_entries", "get_entry", "create_note", "create_todo", "create_board", "create_folder"]);
   for (const t of full.json.result.tools) {
     assert.equal(t.inputSchema.type, "object");
     assert.equal(typeof t.annotations.readOnlyHint, "boolean");
@@ -240,7 +254,7 @@ await test("modern tools/list is private and follows the key's scopes", async ()
   const r = await modern("tools/list");
   assert.equal(r.json.result.resultType, "complete");
   assert.equal(r.json.result.cacheScope, "private");
-  assert.equal(r.json.result.tools.length, 6);
+  assert.equal(r.json.result.tools.length, 7);
   const ro = await modern("tools/list", {}, { key: KEY_RO });
   assert.equal(ro.json.result.tools.length, 3);
 });
@@ -343,15 +357,15 @@ async function created(name, args, o = {}) {
   const call = r.sb.state.calls.find((c) => c.fn === "midnote_mcp_create");
   return { r, entry: call?.body.p_entry, call };
 }
-await test("create_note: an entry in exactly the app's shape, AI Generated tag, only known tags, real folder", async () => {
+await test("create_note: an entry in exactly the app's shape, AI Generated tag, known tags kept, a new tag made while the plan has room, real folder", async () => {
   const { r, entry: e, call } = await created("create_note", { title: "  Plan   for Monday ", content: "# Goals\n- one\n- two\n\nSome **bold** words", folder_id: F1, tags: ["t.a.v.k", "unknown-tag", "work"] });
   assert.equal(r.json.result.isError, false, text(r));
   assert.match(text(r), /Created note "Plan for Monday v1" \(id 00000000-0000-4000-8000-/);
-  assert.match(text(r), /unknown-tag/);
+  assert.match(text(r), /New tags created: unknown-tag/);
   assert.equal(call.body.p_hash.length, 64);
   assert.equal(e.type, "regular");
   assert.equal(e.title, "Plan for Monday v1");
-  assert.deepEqual(e.tags, ["T.A.V.K", "work", "AI Generated"]);
+  assert.deepEqual(e.tags, ["T.A.V.K", "work", "unknown-tag", "AI Generated"]);
   assert.equal(e.parentId, F1);
   assert.equal(e.lastModified, "2026-12-10T12:00:00.000Z");
   assert.equal(e.content, "<div><strong>Goals</strong></div><ul><li><div>one</div></li><li><div>two</div></li></ul><div></div><div>Some <strong>bold</strong> words</div>");
@@ -451,9 +465,9 @@ await test("round trip: what Claude writes reads back the same", () => {
 const rw = (name, args, o = {}) => callLegacy(name, args, { key: KEY_RW, ...o });
 const modifyCall = (r) => r.sb.state.calls.find((c) => c.fn === "midnote_mcp_modify");
 const createCall = (r) => r.sb.state.calls.find((c) => c.fn === "midnote_mcp_create");
-const FULL = ["overview", "list_entries", "get_entry", "create_note", "create_todo", "create_board", "update_note", "update_todo", "update_board", "delete_entry", "restore_entry"];
+const FULL = ["overview", "list_entries", "get_entry", "create_note", "create_todo", "create_board", "create_folder", "update_note", "update_todo", "update_board", "update_folder", "delete_entry", "restore_entry"];
 
-await test("a key with update and delete sees all eleven tools; the instructions point at the person's rules note", async () => {
+await test("a key with update and delete sees all thirteen tools; the instructions point at the person's rules note", async () => {
   const r = await send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { key: KEY_RW, headers: { "mcp-protocol-version": "2025-06-18" } });
   assert.deepEqual(r.json.result.tools.map((t) => t.name), FULL);
   const del = r.json.result.tools.find((t) => t.name === "delete_entry");
@@ -599,7 +613,7 @@ await test("update_note: refused BEFORE the database when the version is stale, 
     [{ id: "tr1", expected_version: "2026-12-07T10:00:00Z", content: "x" }, /Trash/],
     [{ id: "n5", expected_version: "2026-12-06T11:00:00Z", content: "x" }, /several pages/],
     [{ id: "t1", expected_version: "2026-12-01T09:00:00Z", content: "x" }, /todo, not a note/],
-    [{ id: "fo1", expected_version: "2026-12-07T10:00:00Z", title: "x" }, /Folders cannot/],
+    [{ id: "fo1", expected_version: "2026-12-07T10:00:00Z", title: "x" }, /folder, not a note/],
     [{ id: "n3", expected_version: "2026-12-05T10:00:00Z" }, /Nothing to change/],
     [{ id: "n3", content: "x" }, /expected_version is required/],
     [{ id: "nope", expected_version: "2026-12-05T10:00:00Z", content: "x" }, /No entry/],
@@ -670,13 +684,13 @@ await test("update_board: a link to a node removed in the same call is refused",
   assert.equal(modifyCall(r), undefined);
 });
 
-await test("delete_entry moves to the Trash (never a hard delete) and says how to get it back; folders, locked and already-trashed are refused", async () => {
+await test("delete_entry moves to the Trash (never a hard delete) and says how to get it back; locked and already-trashed are refused", async () => {
   const r = await rw("delete_entry", { id: "n3", expected_version: "2026-12-05T10:00:00Z" });
   assert.equal(r.json.result.isError, false, text(r));
   assert.match(text(r), /Moved note "Plan v2".*to the Trash.*restore_entry/);
   const c = modifyCall(r).body;
   assert.deepEqual([c.p_action, c.p_id, c.p_expected, c.p_changes], ["trash", "n3", "2026-12-05T10:00:00Z", {}]);
-  for (const [args, re] of [[{ id: "fo1", expected_version: "2026-12-07T10:00:00Z" }, /Folders cannot/], [{ id: "l1", expected_version: "2026-12-03T09:00:00Z" }, /locked/], [{ id: "tr1", expected_version: "2026-12-07T10:00:00Z" }, /already in the Trash/], [{ id: "n3", expected_version: "2026-01-01T00:00:00Z" }, /changed after you read it/]]) {
+  for (const [args, re] of [[{ id: "l1", expected_version: "2026-12-03T09:00:00Z" }, /locked/], [{ id: "tr1", expected_version: "2026-12-07T10:00:00Z" }, /already in the Trash/], [{ id: "n3", expected_version: "2026-01-01T00:00:00Z" }, /changed after you read it/]]) {
     const bad = await rw("delete_entry", args);
     assert.equal(bad.json.result.isError, true, JSON.stringify(args));
     assert.match(text(bad), re);
@@ -708,6 +722,221 @@ await test("changes never carry fields the tools do not own (only title, text/st
     await rw("update_board", { id: "b1", expected_version: "2026-12-02T09:00:00Z", title: "t", add_nodes: [{ key: "k", label: "L" }], tags: ["work"], folder_id: F1 }),
   ];
   for (const r of runs) for (const k of Object.keys(modifyCall(r).body.p_changes)) assert.ok(allowed.has(k), `unexpected field ${k}`);
+});
+
+
+// ------------------------------------------------------------------------------------------------ folders and new tags (round: connector folders)
+const fcreateCall = (r) => r.sb.state.calls.find((c) => c.fn === "midnote_mcp_folder_create");
+const fmodCall = (r) => r.sb.state.calls.find((c) => c.fn === "midnote_mcp_folder_modify");
+const roomCalls = (r) => r.sb.state.calls.filter((c) => c.fn === "midnote_mcp_tag_room").length;
+const FV = "2026-12-07T10:00:00Z";
+const withSb = (patch) => {
+  const sb = fakeSupabase();
+  Object.assign(sb.state, patch);
+  return sb;
+};
+
+await test("create_folder: the app's folder shape, no AI Generated tag, only tags in use, a real parent, through the folder function", async () => {
+  const r = await callLegacy("create_folder", { name: "  Side   quests ", folder_id: F1, tags: ["WORK", "brand-new"] });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Created folder "Side quests" \(id 00000000-0000-4000-8000-/);
+  const e = fcreateCall(r).body.p_entry;
+  assert.equal(createCall(r), undefined, "a folder never goes through the note create function");
+  assert.equal(e.type, "folder");
+  assert.equal(e.title, "Side quests");
+  assert.equal(e.parentId, F1);
+  assert.deepEqual(e.tags, ["work"]);
+  assert.equal(e.lastModified, "2026-12-10T12:00:00.000Z");
+  for (const k of ["id", "isBookmarked", "encrypted", "struck", "isPinned", "headerTheme", "bodyTheme", "icon", "lockKeyMode", "lockedPayload", "lockedKeyFile", "deletedAt", "reminderAt", "reminderRepeat", "comments"]) assert.ok(k in e, `missing ${k}`);
+  assert.equal("content" in e, false);
+  assert.match(text(r), /a folder only takes tags the person already uses \(brand-new\)/);
+  assert.equal(roomCalls(r), 0, "a folder never asks about new tags");
+});
+await test("create_folder: top level when no folder_id; 'root' too; the name is cleaned", async () => {
+  for (const args of [{ name: "Ideas" }, { name: "Ideas", folder_id: "root" }]) {
+    const r = await callLegacy("create_folder", args);
+    assert.equal(fcreateCall(r).body.p_entry.parentId, null);
+  }
+});
+await test("create_folder: refused before the database for no name, a blank name, an 81-character name, a name that is not text, an unknown parent", async () => {
+  for (const args of [{}, { name: "   " }, { name: "x".repeat(81) }, { name: 5 }, { name: "ok", folder_id: "not-a-folder" }, { name: "ok", tags: "work" }]) {
+    const r = await callLegacy("create_folder", args);
+    assert.equal(r.json.result.isError, true, JSON.stringify(args));
+    assert.equal(fcreateCall(r), undefined, JSON.stringify(args));
+  }
+  assert.equal((await callLegacy("create_folder", { name: "x".repeat(80) })).json.result.isError, false);
+});
+await test("create_folder: what the database refuses becomes a sentence that says what to do", async () => {
+  const cases = [
+    [{ ok: false, error: "folder-limit", plan: "free", limit: 5 }, /free plan has up to 5 folders.*no new folder was made/],
+    [{ ok: false, error: "too-deep" }, /5 levels deep/],
+    [{ ok: false, error: "bad-parent" }, /not a live folder/],
+    [{ ok: false, error: "bad-tags" }, /already uses/],
+    [{ ok: false, error: "rate-limited" }, /limit is 40/],
+    [{ ok: false, error: "cloud-full" }, /cloud storage is full/],
+    [{ ok: false, error: "weird" }, /could not be made/],
+  ];
+  for (const [reply, re] of cases) {
+    const r = await callLegacy("create_folder", { name: "X" }, { sb: withSb({ folderCreateReply: reply }) });
+    assert.equal(r.json.result.isError, true, JSON.stringify(reply));
+    assert.match(text(r), re);
+    assert.doesNotMatch(text(r), /Created folder/);
+  }
+});
+await test("create_folder: a read-only key cannot make folders and the database is not reached; update_folder needs update", async () => {
+  const r = await callLegacy("create_folder", { name: "X" }, { key: KEY_RO });
+  assert.equal(r.json.result.isError, true);
+  assert.match(text(r), /not allowed to create/);
+  assert.equal(fcreateCall(r), undefined);
+  const u = await callLegacy("update_folder", { id: "fo1", expected_version: FV, name: "x" });
+  assert.match(text(u), /not allowed to change/);
+  assert.equal(fmodCall(u), undefined);
+});
+
+await test("update_folder: rename + move + tags in one change, nothing the database does not own", async () => {
+  const r = await rw("update_folder", { id: "fo1", expected_version: FV, name: " New   name ", folder_id: "root", tags: ["work", "zzz"] });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Updated folder "New name" \(id fo1\)/);
+  assert.match(text(r), /a folder only takes tags the person already uses \(zzz\)/);
+  const c = fmodCall(r).body;
+  assert.deepEqual([c.p_action, c.p_id, c.p_expected, c.p_mode], ["update", "fo1", FV, null]);
+  assert.deepEqual(c.p_changes, { title: "New name", parentId: null, tags: ["work"] });
+  assert.equal(modifyCall(r), undefined, "a folder never goes through the note modify function");
+});
+await test("update_folder: only what was given changes; a move to a real folder", async () => {
+  const a = await rw("update_folder", { id: "fo1", expected_version: FV, name: "Only name" });
+  assert.deepEqual(Object.keys(fmodCall(a).body.p_changes), ["title"]);
+  const b = await rw("update_folder", { id: "fo1", expected_version: FV, folder_id: F1 });
+  assert.deepEqual(fmodCall(b).body.p_changes, { parentId: F1 });
+  const c = await rw("update_folder", { id: "fo1", expected_version: FV, tags: [] });
+  assert.deepEqual(fmodCall(c).body.p_changes, { tags: [] });
+});
+await test("update_folder: refused before the database for nothing to change, a blank or long name, a note, a folder in the Trash, a stale version, an unknown parent", async () => {
+  const cases = [
+    [{ id: "fo1", expected_version: FV }, /Nothing to change/],
+    [{ id: "fo1", expected_version: FV, name: "  " }, /cannot be empty/],
+    [{ id: "fo1", expected_version: FV, name: "x".repeat(81) }, /at most 80/],
+    [{ id: "n3", expected_version: "2026-12-05T10:00:00Z", name: "x" }, /note, not a folder/],
+    [{ id: "fo2", expected_version: "2026-12-08T10:00:00Z", name: "x" }, /Trash/],
+    [{ id: "fo1", expected_version: "2026-01-01T00:00:00Z", name: "x" }, /changed after you read it/],
+    [{ id: "fo1", expected_version: FV, folder_id: "nope" }, /not a folder of this account/],
+    [{ id: "fo1", name: "x" }, /expected_version is required/],
+  ];
+  for (const [args, re] of cases) {
+    const r = await rw("update_folder", args);
+    assert.equal(r.json.result.isError, true, JSON.stringify(args));
+    assert.match(text(r), re);
+    assert.equal(fmodCall(r), undefined, JSON.stringify(args));
+  }
+});
+await test("update_folder: the database's refusals become sentences (loop, too deep, itself, changed meanwhile, tags)", async () => {
+  const cases = [
+    [{ ok: false, error: "descendant" }, /inside something that is inside it/],
+    [{ ok: false, error: "self" }, /inside itself/],
+    [{ ok: false, error: "too-deep" }, /5 levels/],
+    [{ ok: false, error: "bad-parent" }, /not a live folder/],
+    [{ ok: false, error: "bad-tags" }, /already uses/],
+    [{ ok: false, error: "conflict", lastModified: "2026-12-09T00:00:00Z" }, /changed while you were working.*2026-12-09T00:00:00Z/],
+    [{ ok: false, error: "not-applied" }, /Nothing was changed/],
+    [{ ok: false, error: "trashed" }, /already in the Trash|in the Trash/],
+  ];
+  for (const [reply, re] of cases) {
+    const r = await rw("update_folder", { id: "fo1", expected_version: FV, name: "x" }, { sb: withSb({ folderModifyReply: reply }) });
+    assert.equal(r.json.result.isError, true, JSON.stringify(reply));
+    assert.match(text(r), re);
+    assert.doesNotMatch(text(r), /Updated folder/);
+  }
+});
+
+await test("delete_entry on a folder: 'lift' by default (what is inside moves up), through the folder function, never a hard delete", async () => {
+  const r = await rw("delete_entry", { id: "fo1", expected_version: FV }, { sb: withSb({ folderModifyReply: { ok: true, lastModified: "2026-12-10T12:00:00Z", affected: 4 } }) });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.match(text(r), /Moved folder "Characters".*to the Trash.*directly inside it \(3 entries\) moved up one level and was not trashed/);
+  const c = fmodCall(r).body;
+  assert.deepEqual([c.p_action, c.p_id, c.p_expected, c.p_mode, c.p_changes], ["trash", "fo1", FV, "lift", {}]);
+  assert.equal(modifyCall(r), undefined);
+});
+await test("delete_entry on a folder with contents 'all': everything inside goes to the Trash with it", async () => {
+  const r = await rw("delete_entry", { id: "fo1", expected_version: FV, contents: "all" }, { sb: withSb({ folderModifyReply: { ok: true, lastModified: "2026-12-10T12:00:00Z", affected: 4 } }) });
+  assert.equal(fmodCall(r).body.p_mode, "all");
+  assert.match(text(r), /everything inside it \(4 entries in all\) to the Trash/);
+});
+await test("delete_entry on a folder: a bad 'contents' is refused before the database; on a note it changes nothing", async () => {
+  const bad = await rw("delete_entry", { id: "fo1", expected_version: FV, contents: "everything" });
+  assert.equal(bad.json.result.isError, true);
+  assert.equal(fmodCall(bad), undefined);
+  const note = await rw("delete_entry", { id: "n3", expected_version: "2026-12-05T10:00:00Z", contents: "all" });
+  assert.equal(note.json.result.isError, false, text(note));
+  assert.equal(fmodCall(note), undefined);
+  assert.deepEqual([modifyCall(note).body.p_action, modifyCall(note).body.p_changes], ["trash", {}]);
+});
+await test("delete_entry on a folder: locked things inside, too many things inside, and a folder already in the Trash are refused with a reason", async () => {
+  const a = await rw("delete_entry", { id: "fo1", expected_version: FV }, { sb: withSb({ folderModifyReply: { ok: false, error: "has-locked", count: 2 } }) });
+  assert.match(text(a), /2 locked entries are inside.*Nothing was changed/);
+  const one = await rw("delete_entry", { id: "fo1", expected_version: FV }, { sb: withSb({ folderModifyReply: { ok: false, error: "has-locked", count: 1 } }) });
+  assert.match(text(one), /A locked entry is inside/);
+  const b = await rw("delete_entry", { id: "fo1", expected_version: FV }, { sb: withSb({ folderModifyReply: { ok: false, error: "too-many", count: 251 } }) });
+  assert.match(text(b), /holds 250 things.*Nothing was changed/);
+  const c = await rw("delete_entry", { id: "fo2", expected_version: "2026-12-08T10:00:00Z" });
+  assert.match(text(c), /already in the Trash/);
+  assert.equal(fmodCall(c), undefined);
+});
+await test("restore_entry on a folder: only the folder comes back, and at the plan's folder limit it says so", async () => {
+  const r = await rw("restore_entry", { id: "fo2", expected_version: "2026-12-08T10:00:00Z" });
+  assert.equal(r.json.result.isError, false, text(r));
+  const c = fmodCall(r).body;
+  assert.deepEqual([c.p_action, c.p_id, c.p_mode], ["restore", "fo2", null]);
+  assert.match(text(r), /Took folder "Old ideas".*stays in the Trash/);
+  const full = await rw("restore_entry", { id: "fo2", expected_version: "2026-12-08T10:00:00Z" }, { sb: withSb({ folderModifyReply: { ok: false, error: "folder-limit", plan: "gold", limit: 25 } }) });
+  assert.equal(full.json.result.isError, true);
+  assert.match(text(full), /gold plan has up to 25 folders.*cannot come back/);
+  const live = await rw("restore_entry", { id: "fo1", expected_version: FV });
+  assert.match(text(live), /not in the Trash/);
+  assert.equal(fmodCall(live), undefined);
+});
+await test("a key without delete cannot trash or restore a folder, and the database is not reached", async () => {
+  const r = await callLegacy("delete_entry", { id: "fo1", expected_version: FV });
+  assert.match(text(r), /not allowed to delete/);
+  assert.equal(fmodCall(r), undefined);
+});
+
+await test("new tags: made while the plan has room, the rest left off with the reason; the AI Generated tag stays", async () => {
+  const r = await rw("create_note", { title: "Tagged", content: "x", tags: ["work", "alpha", "beta", "gamma"] }, { sb: withSb({ tagRoom: { ok: true, plan: "free", limit: 20, used: 18 } }) });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.deepEqual(createCall(r).body.p_entry.tags, ["work", "alpha", "beta", "AI Generated"]);
+  assert.match(text(r), /New tags created: alpha, beta\./);
+  assert.match(text(r), /plan allows 20 tags and they are all in use: gamma/);
+  assert.equal(roomCalls(r), 1);
+});
+await test("new tags: a plan with no limit (null) makes them all; a plan that is full makes none", async () => {
+  const all = await rw("create_note", { title: "T2", content: "x", tags: ["a1", "a2", "a3"] }, { sb: withSb({ tagRoom: { ok: true, plan: "platinum", limit: null, used: 500 } }) });
+  assert.deepEqual(createCall(all).body.p_entry.tags, ["a1", "a2", "a3", "AI Generated"]);
+  const none = await rw("create_note", { title: "T3", content: "x", tags: ["a1", "work"] }, { sb: withSb({ tagRoom: { ok: true, plan: "free", limit: 20, used: 20 } }) });
+  assert.deepEqual(createCall(none).body.p_entry.tags, ["work", "AI Generated"]);
+  assert.match(text(none), /a1/);
+});
+await test("new tags: when the database cannot say how much room there is, nothing new is made", async () => {
+  const r = await rw("create_note", { title: "T4", content: "x", tags: ["a1", "work"] }, { sb: withSb({ tagRoom: { ok: false, error: "oops" } }) });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.deepEqual(createCall(r).body.p_entry.tags, ["work", "AI Generated"]);
+});
+await test("new tags: names are cleaned, deduplicated ignoring case, and built-in or too-long names are never made", async () => {
+  const r = await rw("create_note", { title: "T5", content: "x", tags: ["  two   words ", "TWO WORDS", "Example", "ai generated", "y".repeat(41), "   "] });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.deepEqual(createCall(r).body.p_entry.tags, ["two words", "AI Generated"]);
+  assert.match(text(r), /Left off, not usable as tags: Example, ai generated, y{41}/);
+});
+await test("new tags: no question is asked of the database when every tag is already in use, or none is given", async () => {
+  const a = await rw("create_note", { title: "T6", content: "x", tags: ["work"] });
+  assert.equal(roomCalls(a), 0);
+  const b = await rw("create_note", { title: "T7", content: "x" });
+  assert.equal(roomCalls(b), 0);
+});
+await test("new tags on a change: update_note keeps the whole tag list and adds the new names the plan has room for", async () => {
+  const r = await rw("update_note", { id: "n3", expected_version: "2026-12-05T10:00:00Z", tags: ["work", "fresh"] });
+  assert.equal(r.json.result.isError, false, text(r));
+  assert.deepEqual(modifyCall(r).body.p_changes.tags, ["work", "fresh", "AI Generated"]);
+  assert.match(text(r), /New tags created: fresh/);
 });
 
 // ------------------------------------------------------------------------------------------------ report

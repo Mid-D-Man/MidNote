@@ -3,11 +3,13 @@
 // the Trash and back). A key is only ever shown the tools its scopes allow.
 import {
   buildBoard,
+  buildFolder,
   buildNote,
   buildTodo,
   changeBoard,
   cleanTitle,
   EDGES_MAX,
+  FOLDER_NAME_MAX,
   MADE_BY_AI_TAG,
   NODE_BODY_MAX,
   NODE_LABEL_MAX,
@@ -26,6 +28,10 @@ import {
 } from "./entry";
 import { formatEntry, formatList, formatOverview, storedType } from "./format";
 import { rpc, StoreError, type FetchFn, type StoreEnv } from "./store";
+import { cleanTagName } from "../../../src/lib/utils/tagNames";
+
+/** The tags MidNote itself owns (src/lib/utils/systemTags.ts): never created, renamed or counted here. */
+const BUILT_IN_TAGS = ["AI Generated", "Example"];
 
 /** The key was refused (wrong, revoked, expired, or not for MidNote): the HTTP layer answers 401. */
 export class Unauthorized extends Error {
@@ -66,11 +72,13 @@ const OVERWRITES = { readOnlyHint: false, destructiveHint: true, idempotentHint:
 const RESTORES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 const FOLDER_ID = { type: "string", description: "Id of the folder to put it in (see overview). Leave out for the top level." };
-const TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "Tags to put on it. Only tags the person already uses are kept; the 'AI Generated' tag is always added." };
+const TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "Tags to put on it. Tags the person already uses are kept. A NEW tag name is created only while the person's plan has room for it (free 20 tags, gold 100, platinum no limit); otherwise it is left off and the answer says so. The 'AI Generated' tag is always added." };
+const FOLDER_TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "Tags for the folder. A folder's tags apply to everything inside it, so only tags the person already uses are kept (a folder never makes a new tag) and 'AI Generated' is not added." };
 const ENTRY_ID = { type: "string", description: "The entry id (from list_entries)." };
 const VERSION = { type: "string", description: "The entry's 'Updated' value exactly as get_entry showed it. The change is refused if the entry changed since you read it." };
 const CHANGE_FOLDER = { type: "string", description: "Move it into this folder (id from overview), or 'root' for the top level. Leave out to keep it where it is." };
-const CHANGE_TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "The COMPLETE list of tags it should have afterwards (resend the ones it keeps). Only tags the person already uses are kept; 'AI Generated' is always added. Leave out to keep the tags." };
+const CHANGE_TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "The COMPLETE list of tags it should have afterwards (resend the ones it keeps). Tags the person already uses are kept; a NEW tag name is created only while the person's plan has room (free 20, gold 100, platinum no limit), otherwise it is left off and the answer says so. 'AI Generated' is always added. Leave out to keep the tags." };
+const CHANGE_FOLDER_TAGS = { type: "array", items: { type: "string" }, maxItems: 10, description: "The COMPLETE list of tags the folder should have afterwards (resend the ones it keeps). Only tags the person already uses are kept. Leave out to keep the tags." };
 const STEP_ITEMS = {
   type: "object",
   properties: {
@@ -198,6 +206,24 @@ const TOOLS: Array<ToolDef & { needs: Scope }> = [
     annotations: CREATES,
   },
   {
+    needs: "create",
+    name: "create_folder",
+    title: "Create a folder",
+    description:
+      "Make a NEW folder, at the top level or inside another folder. The person's plan limits how many folders they can have (free 5, gold 25, platinum any number): at the limit this is refused and nothing is made. Folders are at most 5 levels deep. Put things into it afterwards with the folder_id of create_note, update_note and the other tools. It reaches the phone the next time MidNote syncs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", maxLength: 200, description: `The folder's name (up to ${FOLDER_NAME_MAX} characters).` },
+        folder_id: { type: "string", description: "Id of the folder to make it in (see overview). Leave out for the top level." },
+        tags: FOLDER_TAGS,
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    annotations: CREATES,
+  },
+  {
     needs: "update",
     name: "update_note",
     title: "Change a note (new version)",
@@ -273,19 +299,48 @@ const TOOLS: Array<ToolDef & { needs: Scope }> = [
     annotations: OVERWRITES,
   },
   {
+    needs: "update",
+    name: "update_folder",
+    title: "Change a folder",
+    description:
+      "Rename a folder, move it inside another folder (or to the top level with 'root'), or change its tags. A folder can't go inside itself or something inside it, and the folders must stay within 5 levels. To put notes, todos or boards in or out of a folder use their own update tool with folder_id. Read the folder with get_entry first and pass its 'Updated' value as expected_version. Leave out what should stay as it is.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        expected_version: VERSION,
+        name: { type: "string", maxLength: 200, description: `The new name (up to ${FOLDER_NAME_MAX} characters).` },
+        folder_id: CHANGE_FOLDER,
+        tags: CHANGE_FOLDER_TAGS,
+      },
+      required: ["id", "expected_version"],
+      additionalProperties: false,
+    },
+    annotations: OVERWRITES,
+  },
+  {
     needs: "delete",
     name: "delete_entry",
     title: "Move an entry to the Trash",
     description:
-      "Move a note, todo or board to the Trash. Nothing is deleted for good: the person (or restore_entry) can bring it back. Folders cannot be deleted here. Read it with get_entry first and pass its 'Updated' value as expected_version.",
-    inputSchema: { type: "object", properties: { id: ENTRY_ID, expected_version: VERSION }, required: ["id", "expected_version"], additionalProperties: false },
+      "Move a note, todo, board or folder to the Trash. Nothing is deleted for good: the person (or restore_entry) can bring it back. For a folder, 'contents' says what happens to what is inside it: 'lift' (the default) moves it up one level so only the folder goes, 'all' sends everything inside to the Trash with it. A folder holding locked entries, or more than 200 things, is refused. Read it with get_entry first and pass its 'Updated' value as expected_version.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        expected_version: VERSION,
+        contents: { type: "string", enum: ["lift", "all"], description: "Folders only: 'lift' (default) = what is inside moves up one level; 'all' = everything inside goes to the Trash too." },
+      },
+      required: ["id", "expected_version"],
+      additionalProperties: false,
+    },
     annotations: OVERWRITES,
   },
   {
     needs: "delete",
     name: "restore_entry",
     title: "Bring an entry back from the Trash",
-    description: "Take a note, todo or board out of the Trash. Pass its 'Updated' value (from get_entry) as expected_version.",
+    description: "Take a note, todo, board or folder out of the Trash. For a folder only the folder comes back (and the plan's folder limit applies again); what was trashed with it stays in the Trash. Pass its 'Updated' value (from get_entry) as expected_version.",
     inputSchema: { type: "object", properties: { id: ENTRY_ID, expected_version: VERSION }, required: ["id", "expected_version"], additionalProperties: false },
     annotations: RESTORES,
   },
@@ -335,13 +390,23 @@ const tagsOf = (e: any): string[] => (Array.isArray(e?.tags) ? e.tags.filter((t:
 interface Where {
   /** undefined = leave where it is (changes) / top level (new) */
   parentId: string | null | undefined;
-  /** the person's tags to keep; undefined = not given */
+  /** the tags to keep (the person's own, plus any new names the plan has room for); undefined = not given */
   tags: string[] | undefined;
+  /** new tag names that were created because the plan has room */
+  created: string[];
+  /** new tag names left off because the plan's tag limit is used up */
+  limited: string[];
+  /** the plan's tag limit (null = none), for the message */
+  tagLimit: number | null;
+  /** names that cannot be tags here (a folder never makes new ones, built-in names, too long) */
   ignored: string[];
 }
 
-/** The folder_id and tags of a request, checked against what the person really has (folders must exist, only tags in use are kept). */
-async function resolveWhere(ctx: ToolContext, folderArg: unknown, tagsArg: unknown, forNew: boolean): Promise<Where | ToolResult> {
+/**
+ * The folder_id and tags of a request, checked against what the person really has: folders must exist; tags they already use are kept;
+ * a NEW tag name is created for a note, todo or board only while the plan has room (the database says how much), and never for a folder.
+ */
+async function resolveWhere(ctx: ToolContext, folderArg: unknown, tagsArg: unknown, forNew: boolean, kind: "entry" | "folder" = "entry"): Promise<Where | ToolResult> {
   if (tagsArg !== undefined && (!Array.isArray(tagsArg) || tagsArg.length > 10 || tagsArg.some((t) => typeof t !== "string"))) return fail("tags must be a list of up to 10 tag names.");
   const folder = optStr(folderArg, "folder_id", 128);
   if (isErr(folder)) return fail(folder.error);
@@ -358,12 +423,49 @@ async function resolveWhere(ctx: ToolContext, folderArg: unknown, tagsArg: unkno
   const known: string[] = (Array.isArray(o?.tags) ? o.tags : []).map((t: any) => String(t?.name ?? ""));
   const keep: string[] = [];
   const ignored: string[] = [];
+  const unknown: string[] = [];
   for (const t of (tagsArg as string[] | undefined) ?? []) {
     const hit = known.find((k) => k.toLowerCase() === t.trim().toLowerCase());
-    if (hit && hit !== MADE_BY_AI_TAG && !keep.includes(hit)) keep.push(hit);
-    else if (!hit && t.trim()) ignored.push(t.trim());
+    if (hit && hit !== MADE_BY_AI_TAG) {
+      if (!keep.includes(hit)) keep.push(hit);
+    } else if (!hit && t.trim()) {
+      const name = cleanTagName(t);
+      if (!name || BUILT_IN_TAGS.some((b) => b.toLowerCase() === name.toLowerCase())) ignored.push(t.trim());
+      else if (!unknown.some((u) => u.toLowerCase() === name.toLowerCase())) unknown.push(name);
+    }
   }
-  return { parentId, tags: tagsArg === undefined ? undefined : keep, ignored };
+  const created: string[] = [];
+  const limited: string[] = [];
+  let tagLimit: number | null = null;
+  if (unknown.length) {
+    if (kind === "folder") ignored.push(...unknown);
+    else {
+      const room = await call(ctx, "midnote_mcp_tag_room", {});
+      // if the database cannot say how much room there is, nothing new is made
+      let left = 0;
+      if (room?.ok === true) {
+        tagLimit = room.limit === null || room.limit === undefined ? null : Number(room.limit);
+        left = tagLimit === null ? Number.POSITIVE_INFINITY : Math.max(0, tagLimit - Number(room.used ?? 0));
+      }
+      for (const name of unknown) {
+        if (left > 0) {
+          keep.push(name);
+          created.push(name);
+          left--;
+        } else limited.push(name);
+      }
+    }
+  }
+  return { parentId, tags: tagsArg === undefined ? undefined : keep, created, limited, tagLimit, ignored };
+}
+
+/** What to add to an answer about the tags that were asked for. */
+function tagNote(w: Where, kind: "entry" | "folder"): string {
+  const bits: string[] = [];
+  if (w.created.length) bits.push(`New tags created: ${w.created.join(", ")}.`);
+  if (w.limited.length) bits.push(`Left off because the person's plan allows ${w.tagLimit ?? "a limited number of"} tags and they are all in use: ${w.limited.join(", ")}.`);
+  if (w.ignored.length) bits.push(kind === "folder" ? `Left off: a folder only takes tags the person already uses (${w.ignored.join(", ")}).` : `Left off, not usable as tags: ${w.ignored.join(", ")}.`);
+  return bits.length ? ` ${bits.join(" ")}` : "";
 }
 
 const sameSecond = (a: string, b: string) => {
@@ -373,15 +475,15 @@ const sameSecond = (a: string, b: string) => {
 };
 
 /** The entry to change, with every refusal that can be made before asking the database (the database checks all of them again). */
-async function loadForChange(ctx: ToolContext, a: Record<string, unknown>, want: "regular" | "todo" | "board" | "any", mode: "change" | "trash" | "restore"): Promise<{ cur: any; id: string; expected: string } | ToolResult> {
+async function loadForChange(ctx: ToolContext, a: Record<string, unknown>, want: "regular" | "todo" | "board" | "folder" | "any", mode: "change" | "trash" | "restore"): Promise<{ cur: any; id: string; expected: string } | ToolResult> {
   if (typeof a.id !== "string" || !a.id.trim() || a.id.length > 128) return fail("id is required: the entry id from list_entries.");
   if (typeof a.expected_version !== "string" || !a.expected_version.trim() || a.expected_version.length > 40) return fail("expected_version is required: the entry's 'Updated' value from get_entry, so a change never overwrites something newer.");
   const id = a.id.trim();
   const cur = await call(ctx, "midnote_mcp_get", { p_id: id });
   if (!cur?.found) return fail("No entry with that id. It may be deleted, or not synced from the phone yet.");
   const type = String(cur.type);
-  if (want === "any" ? !["regular", "todo", "board"].includes(type) : type !== want) {
-    return fail(type === "folder" ? "Folders cannot be changed or deleted here." : `That entry is a ${type === "regular" ? "note" : type}, not a ${want === "regular" ? "note" : want}. Use the tool for its own kind.`);
+  if (want === "any" ? !["regular", "todo", "board", "folder"].includes(type) : type !== want) {
+    return fail(`That entry is a ${KINDS[type] ?? type}, not a ${KINDS[want] ?? want}. Use the tool for its own kind.`);
   }
   const e = cur.entry ?? {};
   if (e.encrypted === true) return fail("This entry is locked, so its content cannot be changed here.");
@@ -425,7 +527,61 @@ async function modify(ctx: ToolContext, id: string, expected: string, action: "u
   }
 }
 
-const KINDS: Record<string, string> = { regular: "note", todo: "todo", board: "board" };
+/** The database's refusal for a folder, as a sentence Claude can act on. */
+function folderRefusal(r: any, action: "create" | "update" | "trash" | "restore"): string {
+  switch (r?.error) {
+    case "folder-limit":
+      return `The person's ${String(r.plan ?? "current")} plan has up to ${String(r.limit ?? "a limited number of")} folders and they are all made, so ${action === "restore" ? "this folder cannot come back" : "no new folder was made"}. They can delete a folder or upgrade the plan.`;
+    case "too-deep":
+      return "Folders can be at most 5 levels deep, so it cannot go there. Choose a folder higher up.";
+    case "bad-parent":
+      return "folder_id is not a live folder of this account (it may be in the Trash). Use overview to see the folders and their ids.";
+    case "bad-tags":
+      return "A folder only takes tags the person already uses.";
+    case "self":
+      return "A folder cannot go inside itself.";
+    case "descendant":
+      return "A folder cannot go inside something that is inside it.";
+    case "has-locked":
+      return `${Number(r.count ?? 1) === 1 ? "A locked entry is" : `${Number(r.count)} locked entries are`} inside, and locked entries cannot be moved or trashed from here. Nothing was changed. Move them out in the app first.`;
+    case "too-many":
+      return `That folder holds ${Number(r.count ?? 0) - 1} things, too many to move at once from here (the limit is 199). Nothing was changed. Do it in the app, or move some out first.`;
+    case "conflict":
+      return `This folder changed while you were working on it (its 'Updated' is now ${String(r.lastModified ?? "later")}). Nothing was changed. Read it again with get_entry and redo the change.`;
+    case "not-found":
+      return "No entry with that id. It may be deleted, or not synced from the phone yet.";
+    case "bad-type":
+      return "That is not a folder. Use the tool for its own kind.";
+    case "trashed":
+      return action === "update" ? "That folder is in the Trash. Bring it back with restore_entry first." : "That folder is already in the Trash.";
+    case "not-trashed":
+      return "That folder is not in the Trash.";
+    case "cloud-full":
+      return "MidNote's cloud storage is full for this plan, so nothing was changed. Free some space (or upgrade the plan) and try again.";
+    case "rate-limited":
+      return action === "create" ? "Too many entries were created through this key in the last hour (the limit is 40). Try again later." : "Too many changes were made through this key in the last hour (the limit is 60). Try again later.";
+    case "not-applied":
+      return "Nothing was changed: something in the cloud was newer than the copy that was read. Read it again with get_entry and redo the change.";
+    case "bad-changes":
+    case "bad-mode":
+    case "bad-entry":
+    case "bad-id":
+      return "The change was not accepted (something in it is the wrong shape or too big).";
+    case "exists":
+      return "That id is already taken. Try again.";
+    default:
+      return action === "create" ? "The folder could not be made." : "The change could not be made.";
+  }
+}
+
+/** Ask the database to change a folder (rename / move / tags, to the Trash, or back). */
+async function folderModify(ctx: ToolContext, id: string, expected: string, action: "update" | "trash" | "restore", changes: Record<string, unknown>, mode: "lift" | "all" | null): Promise<{ lastModified: string; affected: number } | ToolResult> {
+  const r = await call(ctx, "midnote_mcp_folder_modify", { p_id: id, p_expected: expected, p_action: action, p_changes: changes, p_mode: mode });
+  if (r?.ok === true) return { lastModified: String(r.lastModified ?? ""), affected: Number(r.affected ?? 1) };
+  return fail(folderRefusal(r, action));
+}
+
+const KINDS: Record<string, string> = { regular: "note", todo: "todo", board: "board", folder: "folder" };
 
 function parseSteps(v: unknown, required: boolean): StepInput[] | ToolResult | undefined {
   if (v === undefined) return required ? fail("steps is required: a list of at least one step.") : undefined;
@@ -586,7 +742,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
         }
         return ok(
           `Created ${KINDS[entry.type]} "${entry.title}" (id ${id}). ${synced}` +
-            (where.ignored.length ? ` These tags were left off because they are not tags the person uses: ${where.ignored.join(", ")}.` : ""),
+            tagNote(where, "entry"),
         );
       }
 
@@ -627,7 +783,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
 
         const done = await modify(ctx, got.id, got.expected, "update", changes);
         if (isResult(done)) return done;
-        return ok(`Updated note "${newTitle}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + (where.ignored.length ? ` Left off, not tags the person uses: ${where.ignored.join(", ")}.` : ""));
+        return ok(`Updated note "${newTitle}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + tagNote(where, "entry"));
       }
 
       case "update_todo": {
@@ -655,7 +811,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
 
         const done = await modify(ctx, got.id, got.expected, "update", changes);
         if (isResult(done)) return done;
-        return ok(`Updated todo "${typeof changes.title === "string" ? changes.title : asStr(e.title)}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + (where.ignored.length ? ` Left off, not tags the person uses: ${where.ignored.join(", ")}.` : ""));
+        return ok(`Updated todo "${typeof changes.title === "string" ? changes.title : asStr(e.title)}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + tagNote(where, "entry"));
       }
 
       case "update_board": {
@@ -702,7 +858,44 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
 
         const done = await modify(ctx, got.id, got.expected, "update", changes);
         if (isResult(done)) return done;
-        return ok(`Updated board "${typeof changes.title === "string" ? changes.title : asStr(e.title)}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + (where.ignored.length ? ` Left off, not tags the person uses: ${where.ignored.join(", ")}.` : ""));
+        return ok(`Updated board "${typeof changes.title === "string" ? changes.title : asStr(e.title)}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + tagNote(where, "entry"));
+      }
+
+      case "create_folder": {
+        const raw = optStr(a.name, "name", 200);
+        if (isErr(raw)) return fail(raw.error);
+        const name = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+        if (!name) return fail("name is required: the folder's name.");
+        if (name.length > FOLDER_NAME_MAX) return fail(`The folder's name is at most ${FOLDER_NAME_MAX} characters.`);
+        const where = await resolveWhere(ctx, a.folder_id, a.tags, true, "folder");
+        if (isResult(where)) return where;
+        const id = ctx.uuid();
+        const entry = buildFolder({ id, nowIso: new Date(ctx.now()).toISOString(), title: name, tags: where.tags ?? [], parentId: where.parentId ?? null });
+        const r = await call(ctx, "midnote_mcp_folder_create", { p_entry: entry });
+        if (r?.ok !== true) return fail(folderRefusal(r, "create"));
+        return ok(`Created folder "${entry.title}" (id ${id}). ${synced}` + tagNote(where, "folder"));
+      }
+
+      case "update_folder": {
+        const got = await loadForChange(ctx, a, "folder", "change");
+        if (isResult(got)) return got;
+        const raw = optStr(a.name, "name", 200);
+        if (isErr(raw)) return fail(raw.error);
+        if (raw === undefined && a.tags === undefined && a.folder_id === undefined) return fail("Nothing to change: give a name, tags or folder_id.");
+        const changes: Record<string, unknown> = {};
+        if (typeof raw === "string") {
+          const name = raw.replace(/\s+/g, " ").trim();
+          if (!name) return fail("name cannot be empty.");
+          if (name.length > FOLDER_NAME_MAX) return fail(`The folder's name is at most ${FOLDER_NAME_MAX} characters.`);
+          changes.title = name;
+        }
+        const where = await resolveWhere(ctx, a.folder_id, a.tags, false, "folder");
+        if (isResult(where)) return where;
+        if (where.tags !== undefined) changes.tags = where.tags;
+        if (where.parentId !== undefined) changes.parentId = where.parentId;
+        const done = await folderModify(ctx, got.id, got.expected, "update", changes, null);
+        if (isResult(done)) return done;
+        return ok(`Updated folder "${typeof changes.title === "string" ? changes.title : asStr(got.cur.entry?.title) || "Untitled"}" (id ${got.id}). Its new 'Updated' value is ${done.lastModified}. ${synced}` + tagNote(where, "folder"));
       }
 
       case "delete_entry":
@@ -710,9 +903,22 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
         const mode = name === "delete_entry" ? "trash" : "restore";
         const got = await loadForChange(ctx, a, "any", mode);
         if (isResult(got)) return got;
+        const e = got.cur.entry;
+        if (String(got.cur.type) === "folder") {
+          const contents = a.contents === undefined || a.contents === null ? "lift" : a.contents;
+          if (mode === "trash" && contents !== "lift" && contents !== "all") return fail("contents must be 'lift' or 'all'.");
+          const done = await folderModify(ctx, got.id, got.expected, mode, {}, mode === "trash" ? (contents as "lift" | "all") : null);
+          if (isResult(done)) return done;
+          const title = asStr(e.title) || "Untitled";
+          if (mode === "restore") return ok(`Took folder "${title}" (id ${got.id}) out of the Trash. What was trashed with it stays in the Trash until it is brought back too. Its new 'Updated' value is ${done.lastModified}. ${synced}`);
+          return ok(
+            contents === "lift"
+              ? `Moved folder "${title}" (id ${got.id}) to the Trash. What was directly inside it (${Math.max(0, done.affected - 1)} entries) moved up one level and was not trashed. Nothing is gone for good: restore_entry or the app's Trash brings the folder back. ${synced}`
+              : `Moved folder "${title}" (id ${got.id}) and everything inside it (${done.affected} entries in all) to the Trash. Nothing is gone for good: restore_entry or the app's Trash brings them back one by one. ${synced}`,
+          );
+        }
         const done = await modify(ctx, got.id, got.expected, mode, {});
         if (isResult(done)) return done;
-        const e = got.cur.entry;
         return ok(
           mode === "trash"
             ? `Moved ${KINDS[String(got.cur.type)]} "${asStr(e.title) || "Untitled"}" (id ${got.id}) to the Trash. Nothing is gone for good: restore_entry or the app's Trash brings it back. ${synced}`

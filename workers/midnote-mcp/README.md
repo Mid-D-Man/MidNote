@@ -14,11 +14,13 @@ Supabase through a handful of locked-down SQL functions (`midnote-014-mcp.sql`, 
 | `create_note` | create | a NEW note (plain text / light Markdown), optional folder and existing tags; tagged `AI Generated`. Follows the person's rules (below) |
 | `create_todo` | create | a NEW todo with steps, same options |
 | `create_board` | create | a NEW board: nodes and arrows by key; the app's own layout places them |
+| `create_folder` | create | a NEW folder (top level or inside another). Refused at the plan's folder limit (free 5, gold 25, platinum none; the Examples folder is not counted) and past 5 levels. Only tags already in use; no `AI Generated` tag (a folder's tags apply to everything inside it) |
 | `update_note` | update | override a note with new text; the version in its name goes up by one |
 | `update_todo` | update | change title / tags / folder, or replace the steps (a step with the same title keeps its id and state) |
 | `update_board` | update | add nodes and links (placed below what is there), edit or remove nodes by id; existing nodes keep their positions |
-| `delete_entry` | delete | move a note / todo / board to the **Trash**. Never a hard delete |
-| `restore_entry` | delete | take one out of the Trash |
+| `update_folder` | update | rename a folder, move it (inside another folder or to `root`; never into itself or something inside it, 5 levels at most) or change its tags |
+| `delete_entry` | delete | move a note / todo / board / folder to the **Trash**. Never a hard delete. For a folder, `contents` is `lift` (default: what is directly inside moves up one level) or `all` (everything inside goes too); a folder with locked entries, or more than 199 things inside, is refused |
+| `restore_entry` | delete | take one out of the Trash. A folder comes back alone (what went with it stays in the Trash) and the plan's folder limit applies again |
 
 ## The person's rules
 
@@ -52,15 +54,16 @@ What Claude still cannot do:
 
 * **Locked notes** show a title and nothing else (their content is encrypted on the phone; the ciphertext never leaves the database).
   They cannot be changed or deleted here. Trashed entries are left out of lists.
-* **Folders** cannot be changed or deleted here.
+* **Folders** can be made, renamed, moved and trashed here, within the plan's limits (below). Moving a note, todo or board into or out of a folder is `folder_id` on its own update tool.
 * A note with **several pages** cannot have its text replaced from here (only page 1 would change); edit it on the phone.
 * It sees the **cloud copy only**: what the phone has synced. Tap Sync now (or turn on automatic sync) for Claude to see recent edits.
   What Claude creates or changes reaches the phone on its next sync.
 * Creating follows your plan's cloud limits exactly like the phone's own sync, plus **40 creates per key per hour**.
+* **Plan limits for folders and tags** (the same numbers as `src/lib/utils/plan.ts`; they live in one place in the SQL, `midnote_mcp_plan_caps`): free 5 folders and 20 tags, gold 25 and 100, platinum and owner none. A folder is refused at the limit (also when one is restored from the Trash). A NEW tag name on a note, todo or board is made only while the plan has room (the database counts the different tags on live notes, todos and boards; built-in tags are not counted) and otherwise left off, with the reason in the answer. A folder never makes a tag: it only takes tags already in use. The phone's own tag list can hold tags that are on nothing yet, which the database cannot see, so the connector can be a little more generous than the phone; nothing on the phone is ever removed because of it.
 
 ## Setup, once
 
-1. **Supabase**: run `midnote-014-mcp.sql`, then `midnote-015-mcp-write.sql` in the SQL editor (after 013). Both are safe to run again. Run 015 **before** deploying a Worker that has the change tools: `create_note` now asks it for the duplicate check.
+1. **Supabase**: run `midnote-014-mcp.sql`, then `midnote-015-mcp-write.sql`, then `midnote-017-mcp-folders.sql` in the SQL editor (after 013). All are safe to run again. Run 015 **before** deploying a Worker that has the change tools (`create_note` asks it for the duplicate check) and 017 **before** deploying a Worker that has the folder tools and new tags (it adds new functions only; the existing ones are not touched).
 2. **Make a key**: in the mms-accounts portal create a new secret, labelled e.g. `Claude connector`. Copy it when it is shown (once).
 3. **Tag the key** (until the portal has a service picker): in the SQL editor
    ```sql
@@ -81,7 +84,7 @@ Try: "What's in my MidNote?", "Find my notes about dragons", "Make a todo for to
   that is limited to some organizations. Without it this key route cannot be used, and the connector needs real OAuth sign-in instead
   (a separate round: Supabase Auth as the OAuth server, so you sign in with your MidNote account).
 * **401** from Claude: the key is wrong, revoked, expired, not tagged `midnote`, or has no scope. Check step 3.
-* **503**: the deploy workflow says which: missing GitHub secret, or SQL 014 / 015 not run yet.
+* **503**: the deploy workflow says which: missing GitHub secret, or SQL 014 / 015 / 017 not run yet.
 * Kill switch: set the plain variable `MCP_ENABLED = off` on the Worker (Cloudflare -> midnote-mcp -> Settings -> Variables): every call then answers 503.
 * Revoke a key: switch it off in the portal, or `update public.mid_secrets set service_slug = null where id = '...'`. It stops at once.
 
@@ -96,7 +99,7 @@ Try: "What's in my MidNote?", "Find my notes about dragons", "Make a todo for to
 
 ## Development
 
-* `node scripts/test-mcp-worker.mjs`: 63 tests, no network, no database (Supabase faked). It also checks that the text Claude writes becomes
+* `node scripts/test-mcp-worker.mjs`: 84 tests, no network, no database (Supabase faked). It also checks that the text Claude writes becomes
   the **same HTML** as the app's own `aiTextToHtml`.
 * The entries the Worker creates and changes are typed with the app's own `Note` / `Todo` / `Board` types (`src/entry.ts` imports
   `src/lib/types/entry.ts`) and a board is laid out with the app's own `src/lib/utils/aiBoardLayout.ts`, so a change to those stops the Worker compiling instead of writing rows the phone would reject:

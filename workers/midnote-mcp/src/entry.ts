@@ -2,7 +2,7 @@
 // createBoard). The types come straight from the app, so if the app's Note, Todo or Board changes, this file stops compiling instead of
 // quietly writing rows the phone would reject. (Type imports are erased in the build. The one value import is the app's own board layout:
 // plain TypeScript with no dependencies, bundled into the Worker so a board made here is laid out exactly like one the app's AI makes.)
-import type { Board, BoardEdge, BoardNode, Note, Todo, ThemeRef } from "../../../src/lib/types/entry";
+import type { Board, BoardEdge, BoardNode, Folder, Note, Todo, ThemeRef } from "../../../src/lib/types/entry";
 import { LAYOUT, layoutBoard } from "../../../src/lib/utils/aiBoardLayout";
 import { textToHtml } from "./html";
 
@@ -12,6 +12,8 @@ const NO_THEME: ThemeRef = { kind: "preset", name: "none", customThemeId: null }
 export const MADE_BY_AI_TAG = "AI Generated";
 
 export const TITLE_MAX = 200;
+/** A folder's name: the same limit as the app (src/lib/stores/folders.svelte.ts FOLDER_NAME_MAX). */
+export const FOLDER_NAME_MAX = 80;
 export const NOTE_TEXT_MAX = 100_000;
 export const STEPS_MAX = 200;
 const STEP_TITLE_MAX = 300;
@@ -29,6 +31,32 @@ export function buildNote(a: { id: string; nowIso: string; title: string; text: 
     pages: [],
     page1Name: null,
     tags: [...a.tags, MADE_BY_AI_TAG],
+    lastModified: a.nowIso,
+    isBookmarked: false,
+    encrypted: false,
+    struck: false,
+    isPinned: false,
+    headerTheme: { ...NO_THEME },
+    bodyTheme: { ...NO_THEME },
+    icon: null,
+    lockKeyMode: null,
+    lockedPayload: null,
+    lockedKeyFile: null,
+    deletedAt: null,
+    reminderAt: null,
+    reminderRepeat: null,
+    parentId: a.parentId,
+    comments: [],
+  };
+}
+
+/** A folder in exactly the shape the app makes one (src/lib/storage.ts createFolder). It carries no "AI Generated" tag: a folder's tags apply to everything inside it. */
+export function buildFolder(a: { id: string; nowIso: string; title: string; tags: string[]; parentId: string | null }): Folder {
+  return {
+    id: a.id,
+    type: "folder",
+    title: clip(a.title.replace(/\s+/g, " ").trim(), FOLDER_NAME_MAX),
+    tags: [...a.tags],
     lastModified: a.nowIso,
     isBookmarked: false,
     encrypted: false,

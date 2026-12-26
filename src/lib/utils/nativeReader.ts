@@ -32,6 +32,8 @@ export interface NativeReaderBridge {
   previous(): void;
   settings(voiceId: string, rate: string, pitch: string): void;
   state(): string;
+  /** Round (more voices): opens the phone's own text-to-speech settings. "1" = a screen opened. Optional: builds before it lack it. */
+  openVoiceSettings?(): string;
 }
 
 declare global {
@@ -69,6 +71,30 @@ export function sendAppToBack(): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Can this build open the phone's text-to-speech settings (where voice data is downloaded and the speech engine is chosen)? */
+export function canOpenVoiceSettings(): boolean {
+  const candidate = (globalThis.__midnoteNativeReader ?? (typeof window !== "undefined" ? window.MidNoteReader : undefined)) as
+    | { openVoiceSettings?: unknown }
+    | undefined;
+  return !!candidate && typeof candidate.openVoiceSettings === "function";
+}
+
+/**
+ * Opens the phone's text-to-speech settings. "opened" = a settings screen is now showing; "failed" = this phone has none of the
+ * screens we know; "unavailable" = this build can't (a browser, an older Android build).
+ */
+export function openVoiceSettings(): "opened" | "failed" | "unavailable" {
+  const candidate = (globalThis.__midnoteNativeReader ?? (typeof window !== "undefined" ? window.MidNoteReader : undefined)) as
+    | { openVoiceSettings?: unknown }
+    | undefined;
+  if (!candidate || typeof candidate.openVoiceSettings !== "function") return "unavailable";
+  try {
+    return String((candidate.openVoiceSettings as () => unknown)()) === "1" ? "opened" : "failed";
+  } catch {
+    return "failed";
   }
 }
 

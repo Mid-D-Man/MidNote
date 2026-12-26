@@ -25,6 +25,29 @@
 
   let themeSheetOpen = $state(false);
 
+  // The panel opens in two steps so it shows up at once: the first rows (theme, auto save, note lines, text) are drawn with the
+  // sheet; the rest (read aloud, locked notes, plans, advanced), whose rows also ask the phone about voices and unlock, are
+  // added a moment later, while the sheet is still sliding in. They are further down, so nothing the person is looking at moves.
+  // The breadcrumbs say how long each step took on this phone (Settings -> Advanced -> Developer, if it is on).
+  const REST_AFTER_MS = 150;
+  let rest = $state(false);
+  $effect(() => {
+    if (!open) {
+      rest = false;
+      return;
+    }
+    const t0 = performance.now();
+    breadcrumb("settings: panel opening");
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => requestAnimationFrame(() => breadcrumb(`settings: panel painted ${Math.round(performance.now() - t0)} ms after opening`)));
+    }
+    const timer = setTimeout(() => {
+      rest = true;
+      breadcrumb(`settings: rest of the panel added ${Math.round(performance.now() - t0)} ms after opening`);
+    }, REST_AFTER_MS);
+    return () => clearTimeout(timer);
+  });
+
   function handleOpenThemeSheet() {
     breadcrumb("settings: theme row tapped");
     // Sequential sheet swap — Sheet.svelte doesn't support stacking: close this
@@ -79,19 +102,21 @@
     <h3 class="group">Text</h3>
     <NoteFontRow />
     <TextSizeRow />
-    <ReadAloudQuickRows />
-    <h3 class="group">Locked notes</h3>
-    <PhoneUnlockRow />
-    <AutoLockRow stacked />
-    <AppPasswordRow />
-    <SettingsRow label="Plans" desc={`${currentPlanLabel()} plan. See what each plan has.`} chevron aria-label="Open Plans" onclick={handleOpenPlans} />
-    <SettingsRow
-      label="Advanced settings"
-      desc="Fonts, read aloud, app password and more."
-      chevron
-      aria-label="Open advanced settings"
-      onclick={handleOpenAdvanced}
-    />
+    {#if rest}
+      <ReadAloudQuickRows />
+      <h3 class="group">Locked notes</h3>
+      <PhoneUnlockRow />
+      <AutoLockRow stacked />
+      <AppPasswordRow />
+      <SettingsRow label="Plans" desc={`${currentPlanLabel()} plan. See what each plan has.`} chevron aria-label="Open Plans" onclick={handleOpenPlans} />
+      <SettingsRow
+        label="Advanced settings"
+        desc="Fonts, read aloud, app password and more."
+        chevron
+        aria-label="Open advanced settings"
+        onclick={handleOpenAdvanced}
+      />
+    {/if}
   </div>
 </Sheet>
 
