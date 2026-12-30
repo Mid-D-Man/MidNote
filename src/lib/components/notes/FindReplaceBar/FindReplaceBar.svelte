@@ -207,6 +207,7 @@
 </script>
 
 <div
+  data-editor-bar
   class="find-bar"
   role="search"
   style="bottom: {getKeyboardInset()}px"

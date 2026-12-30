@@ -25,6 +25,7 @@
   import FontSizePicker from "$lib/components/notes/FontSizePicker/FontSizePicker.svelte";
   import ColorSwatchPicker from "$lib/components/notes/ColorSwatchPicker/ColorSwatchPicker.svelte";
   import FontPicker from "$lib/components/notes/FontPicker/FontPicker.svelte";
+  import QuickActions from "./QuickActions.svelte";
   import { customFonts } from "$lib/stores/customFonts.svelte";
   import { fontOptions, matchOption } from "$lib/utils/fonts";
   import { breadcrumb } from "$lib/debug/log.svelte";
@@ -129,7 +130,7 @@
     return editor?.can().redo() ?? false;
   });
 
-  type PopupName = "format" | "size" | "font" | "color" | "background" | null;
+  type PopupName = "format" | "size" | "font" | "color" | "background" | "more" | null;
   let openPopup = $state<PopupName>(null);
 
   function togglePopup(name: PopupName) {
@@ -173,7 +174,7 @@
   }
 </script>
 
-<div class="toolbar-wrap" bind:clientHeight={height} style="bottom: calc(max(var(--space-4), env(safe-area-inset-bottom)) + {getKeyboardInset()}px)">
+<div class="toolbar-wrap" data-editor-bar bind:clientHeight={height} style="bottom: calc(max(var(--space-4), env(safe-area-inset-bottom)) + {getKeyboardInset()}px)">
   {#if openPopup === "format"}
     <div class="popup format-popup" role="toolbar" aria-label="Bold, italic, underline, strikethrough" tabindex="-1">
       <button type="button" class:active={active.bold} onclick={() => tap("bold", () => editor?.chain().focus().toggleBold().run())} aria-label="Bold"><strong>B</strong></button>
@@ -219,9 +220,15 @@
         onClose={() => (openPopup = null)}
       />
     </div>
+  {:else if openPopup === "more"}
+    <div class="popup">
+      <QuickActions {editor} {tick} onClose={() => (openPopup = null)} />
+    </div>
   {/if}
 
+  <!-- the buttons scroll; the one at the end stays put -->
   <div class="toolbar" role="toolbar" aria-label="Note formatting" tabindex="-1">
+    <div class="scroll">
     <button type="button" class="icon-btn" class:active={openPopup === "format" || active.bold || active.italic || active.underline || active.strikethrough} onclick={() => togglePopup("format")} aria-label="Bold, italic, underline, strikethrough">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M3 21l3-8 10-10 5 5-10 10-8 3z" />
@@ -311,8 +318,16 @@
         </svg>
       </button>
     {/if}
+    </div>
+    <div class="sep"></div>
+    <button type="button" class="icon-btn" class:active={openPopup === "more"} onpointerdown={(e) => e.preventDefault()} onclick={() => togglePopup("more")} aria-label="More actions" aria-expanded={openPopup === "more"} title="More actions">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none">
+        <circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" />
+      </svg>
+    </button>
   </div>
 </div>
+
 
 <style>
   .toolbar-wrap {
@@ -336,7 +351,18 @@
     align-items: center;
     gap: var(--space-1);
     max-width: calc(100vw - var(--space-6));
+  }
+  .scroll {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
     overflow-x: auto;
+    scrollbar-width: none;
+    /* fade the edge the buttons slide under, so a half-shown one reads as "more this way" */
+    padding-right: 12px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
   }
   .icon-btn {
     flex-shrink: 0;

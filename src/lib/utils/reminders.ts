@@ -32,10 +32,14 @@
 //     the list is always empty, so it reported "Android didn't accept that
 //     reminder" for an alarm that was in fact set and went off;
 //   - tapping the notification fires a plugin event carrying the saved
-//     notification (`sourceJson`), including the `extra` object we attach
-//     (entry id + type), which is how a tap opens the note. Reminders set
-//     before this fix (via `notify`) carry none: tapping those only opens
-//     the app.
+//     notification (`sourceJson`). The note to open is found by the
+//     notification's id (derived from the entry id);
+//   - THE SAVED COPY MUST NEVER CARRY `extra` (or any field the plugin's
+//     Notification class lacks). When the alarm goes off, its receiver reads
+//     the copy with a plain Jackson ObjectMapper BEFORE posting the
+//     notification; `extra: {..}` throws UnrecognizedPropertyException there, so
+//     the reminder never appeared (same code in 2.5.0 and 2.8.1; reproduced on a
+//     JVM with the plugin's own classes). The boot receiver reads it the same way.
 //
 // RECURRING REMINDERS (round 44). The plugin's own repeat options were read and
 // rejected: `at` + `repeating` repeats at "the time until the first alarm";
@@ -240,7 +244,6 @@ export interface ReminderPayload {
   /** Tint Android/One UI applies to that icon. */
   iconColor: string;
   schedule: { at: { date: string; repeating: false; allowWhileIdle: true } };
-  extra: { entryId: string; entryType: string };
 }
 
 /**
@@ -259,7 +262,6 @@ export function buildReminderPayload(entry: ReminderSubject, at: Date, k = 0): R
     icon: NOTIFICATION_ICON,
     iconColor: NOTIFICATION_ICON_COLOR,
     schedule: { at: { date: at.toISOString(), repeating: false, allowWhileIdle: true } },
-    extra: { entryId: entry.id, entryType: entry.type },
   };
 }
 
@@ -275,13 +277,24 @@ export function plannedTimes(entry: ReminderSubject, now: Date = new Date()): Da
 
 const ROUTE_FOR_TYPE: Record<string, string> = { regular: "note", todo: "todo", board: "board" };
 
-/** Where a tapped reminder should go, or null if its extra data is unusable. */
-export function reminderTapPath(extra: unknown): string | null {
-  if (!extra || typeof extra !== "object") return null;
-  const { entryId, entryType } = extra as Record<string, unknown>;
-  if (typeof entryId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(entryId)) return null;
-  const route = typeof entryType === "string" ? ROUTE_FOR_TYPE[entryType] : undefined;
-  return route ? `/${route}/${entryId}` : null;
+/** Where a tapped reminder should go: the entry whose notification id this is, or null. */
+export function reminderTapPath(notification: unknown, entries: ReadonlyArray<ReminderSubject & { deletedAt?: string | null }>): string | null {
+  const id = (notification as { id?: unknown } | null | undefined)?.id;
+  if (typeof id !== "number") return null;
+  const entry = entries.find((e) => !e.deletedAt && allReminderNotificationIds(e.id).includes(id));
+  if (!entry || !/^[A-Za-z0-9_-]{1,100}$/.test(entry.id)) return null;
+  const route = ROUTE_FOR_TYPE[entry.type];
+  return route ? `/${route}/${entry.id}` : null;
+}
+
+/** One alarm the plugin has a saved copy of. */
+export interface PendingAlarm {
+  id: number;
+  title: string;
+  /** ISO time it is set for, or null when the copy doesn't say. */
+  at: string | null;
+  /** Saved with `extra` (the old format): its receiver crashes instead of showing it. */
+  broken: boolean;
 }
 
 // ---- backend interface ---------------------------------------------------
@@ -301,7 +314,11 @@ export interface ReminderBackend {
    * never saved a copy). null always means "leave the alarm alone".
    */
   pendingTitle(id: number): Promise<string | null>;
-  onTap(handler: (extra: unknown) => void): Promise<() => void>;
+  /** Every saved alarm (the developer readout). */
+  pending(): Promise<PendingAlarm[]>;
+  /** Cancels every alarm the plugin has a saved copy of. */
+  cancelAll(): Promise<void>;
+  onTap(handler: (notification: unknown) => void): Promise<() => void>;
 }
 
 // What was last handed to the OS as each reminder's title, per entry id, for
@@ -309,18 +326,34 @@ export interface ReminderBackend {
 // isn't in here (after an app restart).
 const scheduledTitle = new Map<string, string>();
 
-/** Pull the title for `id` out of get_pending's reply, tolerant of the shapes the plugin bridge can use. */
-export function pendingTitleFrom(raw: unknown, id: number): string | null {
-  let list: unknown[] | null = null;
-  if (Array.isArray(raw)) list = raw;
-  else if (raw && typeof raw === "object") {
-    for (const v of Object.values(raw as Record<string, unknown>)) {
-      if (Array.isArray(v)) {
-        list = v;
-        break;
-      }
-    }
+/** get_pending's list, whatever shape the plugin bridge wraps it in. */
+function pendingList(raw: unknown): unknown[] | null {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    for (const v of Object.values(raw as Record<string, unknown>)) if (Array.isArray(v)) return v;
   }
+  return null;
+}
+
+export function parsePending(raw: unknown): PendingAlarm[] {
+  const out: PendingAlarm[] = [];
+  for (const item of pendingList(raw) ?? []) {
+    const n = item as { id?: unknown; title?: unknown; extra?: unknown; schedule?: { at?: { date?: unknown }; date?: unknown } } | null;
+    if (!n || typeof n.id !== "number") continue;
+    const date = n.schedule?.at?.date ?? n.schedule?.date;
+    out.push({
+      id: n.id,
+      title: typeof n.title === "string" ? n.title : "",
+      at: typeof date === "string" ? date : null,
+      broken: !!n.extra && typeof n.extra === "object" && Object.keys(n.extra).length > 0,
+    });
+  }
+  return out;
+}
+
+/** Pull the title for `id` out of get_pending's reply. */
+export function pendingTitleFrom(raw: unknown, id: number): string | null {
+  const list = pendingList(raw);
   if (!list) return null;
   for (const item of list) {
     if (item && typeof item === "object" && (item as { id?: unknown }).id === id) {
@@ -530,6 +563,49 @@ export async function topUpRepeatingReminders(
   return result;
 }
 
+const FORMAT_KEY = "midnote:reminder-format";
+const FORMAT = "2";
+
+/**
+ * Called once at app start, BEFORE topUpRepeatingReminders. The first time, it
+ * wipes every alarm saved in the old format (they would crash when due, and one
+ * of them stops the boot receiver restoring ANY alarm). Every time, it sets
+ * each upcoming one-off again (same id, so it replaces): that brings back
+ * alarms the phone dropped, e.g. after it force-stopped the app. Never asks for
+ * permission, never throws. Repeating reminders are the top-up's job.
+ */
+export async function rearmReminders(
+  entries: ReadonlyArray<ReminderSubject & { deletedAt?: string | null }>,
+  backend: ReminderBackend = getBackend(),
+  now: Date = new Date()
+): Promise<{ wiped: boolean; rearmed: number }> {
+  const result = { wiped: false, rearmed: 0 };
+  try {
+    if (!backend.supported() || (await backend.permissionState()) !== "granted") return result;
+    if (localStorage.getItem(FORMAT_KEY) !== FORMAT) {
+      await backend.cancelAll();
+      localStorage.setItem(FORMAT_KEY, FORMAT);
+      result.wiped = true;
+    }
+    await backend.createChannel();
+    for (const entry of entries) {
+      if (entry.deletedAt || entry.reminderRepeat) continue;
+      const at = plannedTimes(entry, now)[0];
+      // one that is about to fire is left alone: replacing it now could drop it
+      if (!at || at.getTime() - now.getTime() < MIN_LEAD_MS) continue;
+      try {
+        await backend.schedule([buildReminderPayload(entry, at)]);
+        result.rearmed++;
+      } catch {
+        /* one entry's failure must not stop the rest */
+      }
+    }
+  } catch {
+    /* best effort */
+  }
+  return result;
+}
+
 /**
  * Opens the right note when a reminder is tapped. Returns an unsubscribe
  * function. A tap on a COLD start may fire before this listener exists
@@ -538,12 +614,13 @@ export async function topUpRepeatingReminders(
  */
 export async function installReminderTapHandler(
   navigate: (path: string) => void,
+  entries: () => ReadonlyArray<ReminderSubject & { deletedAt?: string | null }>,
   backend: ReminderBackend = getBackend()
 ): Promise<() => void> {
   if (!backend.supported()) return () => {};
   try {
-    return await backend.onTap((extra) => {
-      const path = reminderTapPath(extra);
+    return await backend.onTap((notification) => {
+      const path = reminderTapPath(notification, entries());
       if (path) navigate(path);
     });
   } catch {
@@ -598,12 +675,17 @@ const tauriBackend: ReminderBackend = {
     }
   },
   pendingTitle: async (id) => pendingTitleFrom(await invoke("plugin:notification|get_pending"), id),
+  pending: async () => parsePending(await invoke("plugin:notification|get_pending")),
   cancel: async (ids) => {
     await invoke("plugin:notification|cancel", { notifications: ids });
   },
+  // no list = every saved alarm
+  cancelAll: async () => {
+    await invoke("plugin:notification|cancel", {});
+  },
   onTap: async (handler) => {
-    const listener = await addPluginListener<{ notification?: { extra?: unknown } }>("notification", "actionPerformed", (payload) =>
-      handler(payload?.notification?.extra)
+    const listener = await addPluginListener<{ notification?: unknown }>("notification", "actionPerformed", (payload) =>
+      handler(payload?.notification)
     );
     return () => void listener.unregister().catch(() => {});
   },

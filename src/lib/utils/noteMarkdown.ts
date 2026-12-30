@@ -14,6 +14,7 @@
 //
 // A small tag scanner, not a DOM: it works the same in the app and in Node tests, and the editor's HTML is simple
 // and machine-written. Plain TypeScript.
+import { tablesToRows } from "$lib/utils/tableText";
 import { MARKS, escapeMarkdown } from "$lib/utils/markdown";
 import { cleanPlainText } from "$lib/utils/plainClean";
 
@@ -125,6 +126,7 @@ export function noteHtmlToMarkdown(html: string, opts: { markdown: boolean }): s
     pushLine("");
   };
 
+  html = tablesToRows(html);
   TOKEN_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = TOKEN_RE.exec(html))) {

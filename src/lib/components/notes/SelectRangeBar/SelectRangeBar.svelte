@@ -172,7 +172,7 @@
   }
 </script>
 
-<div class="range-bar" role="search" aria-label="Select text between two texts" style="bottom: {getKeyboardInset()}px" bind:clientHeight={height}>
+<div class="range-bar" data-editor-bar role="search" aria-label="Select text between two texts" style="bottom: {getKeyboardInset()}px" bind:clientHeight={height}>
   <div class="row">
     <span class="label">From</span>
     <div class="field-wrap">

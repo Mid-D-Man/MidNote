@@ -37,6 +37,7 @@ const GROUPS = {
     "Show debug panel", // Settings -> Developer switch
     "midnote:debug-panel-visible", // the stored choice
     "Debug capture installed", // log.svelte.ts installGlobalCapture
+    "Alarms the phone holds", // ReminderDiagnostics.svelte
   ],
   payments: [
     "midnote_test_set_plan", // the server call that switches the plan with no payment (utils/purchase.ts)

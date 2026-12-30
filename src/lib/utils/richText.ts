@@ -1,3 +1,4 @@
+import { tablesToLines } from "$lib/utils/tableText";
 // Pure HTML <-> plain-text conversion helpers. No DOM formatting logic,
 // no execCommand, no Selection/Range manipulation — that entire layer
 // (previously most of this file: PendingFormats, applyInlineFormat,
@@ -22,7 +23,7 @@ export function stripHtml(html: string): string {
     return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
   }
   const el = document.createElement("div");
-  el.innerHTML = html;
+  el.innerHTML = tablesToLines(html, " ");
   return (el.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
@@ -39,7 +40,7 @@ export function htmlToPlainText(html: string): string {
     return cleanPlainText(html.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "")).trim();
   }
   const el = document.createElement("div");
-  el.innerHTML = html;
+  el.innerHTML = tablesToLines(html);
   el.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
   // Round 29: checklist items export as "[ ] text" / "[x] text" so the
   // checked state survives a plain-text export instead of vanishing with

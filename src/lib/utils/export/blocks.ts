@@ -9,7 +9,7 @@
 //            an empty line)
 //   Run    = a stretch of text inside a block sharing one style
 //
-// Deliberately no images or tables: the editor can't produce either, so the
+// No images: the editor can't produce one. Tables come out as rows of text. The
 // model has nothing to carry. If the editor ever grows one, this is the
 // single place it gets added and both writers pick it up.
 //
@@ -212,6 +212,24 @@ function walkBlocks(parent: Node, marks: Marks, level: number, out: Block[]) {
     if (child.nodeType !== 1) return;
     const el = child as Element;
     const tag = el.tagName.toLowerCase();
+
+    // a table exports as one line per row, cells apart
+    if (tag === "table") {
+      el.querySelectorAll("tr").forEach((row) => {
+        const runs: Run[] = [];
+        Array.from(row.children).forEach((cell, i) => {
+          if (i) pushRun(runs, "  |  ", marks);
+          const lines = Array.from(cell.children);
+          if (!lines.length) collectInline(cell, marks, runs);
+          lines.forEach((line, j) => {
+            if (j) pushRun(runs, " ", marks);
+            collectInline(line, withElementMarks(line, marks), runs);
+          });
+        });
+        out.push({ kind: "para", runs });
+      });
+      return;
+    }
 
     if (tag === "ul" || tag === "ol") {
       walkList(el, marks, level, out);

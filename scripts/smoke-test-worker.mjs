@@ -176,13 +176,27 @@ if (process.env.SMOKE_REMINDER_BACKEND === "fake") {
     // recorded line per payload for schedule, ONE line per cancel call.
     schedule: async (payloads) => {
       for (const p of payloads) calls.push(`schedule:${p.id}:${p.schedule.at.date}:${p.title}`);
+      if (payloads.some((p) => "extra" in p)) calls.push("HAS_EXTRA");
     },
     cancel: async (ids) => {
       calls.push(`cancel:${ids.join(",")}`);
     },
+    cancelAll: async () => {
+      calls.push("wipeAll");
+    },
+    // one healthy alarm that is overdue (never fired) and one saved in the old, crashing format
+    pending: async () => [
+      { id: 1, title: "Overdue one", at: "2020-01-01T09:00:00.000Z", broken: false },
+      { id: 2, title: "Old format one", at: "2099-01-01T09:00:00.000Z", broken: true },
+    ],
     // Round 34: the fake never has a saved copy, so a rename leaves it alone.
     pendingTitle: async () => null,
-    onTap: async () => () => {},
+    // SMOKE_REMINDER_TAP=<notification id>: act as if that reminder was tapped
+    onTap: async (handler) => {
+      const id = Number(process.env.SMOKE_REMINDER_TAP || 0);
+      if (id) setTimeout(() => handler({ id, title: "tapped" }), 50);
+      return () => {};
+    },
   };
 }
 

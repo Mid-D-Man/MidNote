@@ -26,7 +26,8 @@
   import { captureSelection, planAppend, type AiSelection } from "$lib/utils/aiSelection";
   import { pushToast } from "$lib/stores/toast.svelte";
   import { escapeRegExp } from "$lib/utils/findReplaceCore";
-  import { getKeyboardInset } from "$lib/utils/keyboardInset.svelte";
+  import { getKeyboardInset, getVisibleArea } from "$lib/utils/keyboardInset.svelte";
+  import { followCaret } from "$lib/utils/caretFollow";
   import { readBarLift } from "$lib/stores/readAloud.svelte";
   import ReadingView from "$lib/components/notes/ReadingView/ReadingView.svelte";
   import { getReadingFormat, setReadingFormat } from "$lib/stores/readingView.svelte";
@@ -222,6 +223,21 @@
     const { from, to, empty } = ed.state.selection;
     return empty ? "" : ed.state.doc.textBetween(from, to, "\n", "\n");
   }
+
+  // With the keyboard up, the page is exactly what is left on screen, so nothing sits behind the keyboard and the
+  // header can't be pushed under the status bar.
+  const visibleArea = $derived(getVisibleArea());
+  // the keyboard opened or closed, or the bar changed height: put the caret back in view once that has been laid out
+  $effect(() => {
+    visibleArea;
+    toolbarHeight;
+    const ed = untrack(() => editor);
+    if (!ed || ed.isDestroyed) return;
+    const frame = requestAnimationFrame(() => {
+      if (!ed.isDestroyed && ed.isFocused) followCaret(ed.view);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
 
   onMount(() => {
     breadcrumb(`note page mounted, id=${id}`);
@@ -545,7 +561,7 @@
   <title>{note.title || "Untitled"} — MidNote</title>
 </svelte:head>
 
-<main class="editor-page">
+<main class="editor-page" style={visibleArea ? `height: ${visibleArea.height}px; position: relative; top: ${visibleArea.top}px` : undefined}>
   {#if loadError}
     <div class="error-state">
       <p><strong>Something went wrong opening this note.</strong></p>
@@ -589,7 +605,7 @@
         </button>
       </div>
     {:else}
-      <div class="scroll-area" class:find-open={findOpen || selectOpen} style:display={reading ? "none" : undefined} style="--find-pad: {(findOpen ? findBarHeight : selectBarHeight) + getKeyboardInset()}px; {bodyStyle}">
+      <div class="scroll-area" class:find-open={findOpen || selectOpen} style:display={reading ? "none" : undefined} style="--find-pad: {(findOpen ? findBarHeight : selectBarHeight) + (visibleArea ? 0 : getKeyboardInset())}px; --bar-height: {toolbarHeight || 52}px; {bodyStyle}">
         <div class="inner">
           <NoteTitle bind:value={note.title} />
           {#if currentPageIndex === 0}
@@ -648,7 +664,7 @@
     overflow-y: auto;
     overflow-x: hidden;
     padding: var(--space-5) var(--space-4);
-    padding-bottom: calc(52px + var(--space-4) + var(--space-5));
+    padding-bottom: calc(var(--bar-height, 52px) + var(--space-4) + var(--space-5));
   }
   /* Round 26: while the find bar is open (it replaces the formatting
      toolbar in the same bottom slot), pad by ITS height plus the
@@ -661,8 +677,7 @@
     max-width: 680px;
     width: 100%;
     margin: 0 auto;
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
   }

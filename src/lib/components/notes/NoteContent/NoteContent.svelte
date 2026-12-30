@@ -58,6 +58,9 @@
   import { FindReplace } from "$lib/utils/findReplaceExtension";
   import { SelectRange } from "$lib/utils/selectRangeExtension";
   import { PlainTextPaste } from "$lib/utils/plainTextPasteExtension";
+  import { TextAlign } from "$lib/utils/noteCommands";
+  import { followCaret } from "$lib/utils/caretFollow";
+  import { TableKit } from "@tiptap/extension-table";
   import { sliceToPlainText } from "$lib/utils/clipboardText";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import { stripHtml } from "$lib/utils/richText";
@@ -158,6 +161,9 @@
         // TaskItem parses straight back, so notes round-trip unchanged.
         TaskList,
         TaskItem,
+        // Tables (the toolbar's pinned button). No column dragging: there is no good way to drag a 1px edge on a phone.
+        TableKit.configure({ table: { resizable: false } }),
+        TextAlign,
         NonLeakingBold,
         NonLeakingItalic,
         NonLeakingStrike,
@@ -211,7 +217,8 @@
       // two. Direct view props outrank plugin props in ProseMirror, so this
       // wins over Tiptap's built-in ClipboardTextSerializer. See
       // utils/clipboardText.ts.
-      editorProps: { clipboardTextSerializer: sliceToPlainText },
+      // handleScrollToSelection: keep what is being typed above the floating bar (utils/caretFollow.ts).
+      editorProps: { clipboardTextSerializer: sliceToPlainText, handleScrollToSelection: followCaret },
       // (Round 25's editorProps.handlePaste lived here. Removed in round
       // 27 — its "skips the HTML-parsing pipeline" claim was wrong, it
       // split the current line on a mid-line paste, and it left a stray
@@ -291,7 +298,7 @@
   class="note-content"
   class:empty={isEmpty}
   class:lined={noteLinesEnabled.value && !hasSelection}
-  style="font-size: {baseFontSize}px; line-height: {Math.round(baseFontSize * 1.7)}px{noteFont.value ? `; font-family: ${noteFont.value}` : ''}"
+  style="font-size: {baseFontSize}px; line-height: {Math.round(baseFontSize * 1.7)}px; --line: {Math.round(baseFontSize * 1.7)}px{noteFont.value ? `; font-family: ${noteFont.value}` : ''}"
 ></div>
 
 <style>
@@ -300,9 +307,9 @@
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
+    /* Grows with the note: the page's .scroll-area is the ONLY thing that scrolls. A second scroller in here
+       reached behind the keyboard and let typed lines hide there. */
+    flex: 1 0 auto;
     /* Theme-aware, with the plain token as fallback. Load-bearing since
        the body image wash dropped to ~0.18 (see note/[id]/+page.svelte's
        BODY_IMAGE_WASH): before that the text sat on a near-opaque
@@ -392,15 +399,42 @@
     pointer-events: none;
   }
 
-  /* Ruled-paper lines, toggled from Settings. Unchanged reasoning from
-     the previous version of this file: each paragraph is its own <div>
-     (DivParagraph above), giving each one its own border-bottom makes
-     the rule line sit under whatever that paragraph's own tallest
-     inline content is, with no measurement code — ordinary CSS box
-     layout. Known simplification, not a silent gap: only covers actual
-     typed paragraphs, not the blank space below the last one. */
-  .note-content.lined :global(.ProseMirror > div) {
-    border-bottom: 1px solid var(--rule-color, rgba(150, 120, 60, 0.35));
+  /* Ruled-paper lines, toggled from Settings: one under every row of text, wrapped rows included (they used to be
+     drawn only under each paragraph). Painted per block from its own top, every --line pixels, so a bigger font
+     in one paragraph can't push the lines of the rest out of step. */
+  .note-content.lined :global(.ProseMirror > :not(table):not(.tableWrapper)) {
+    background-image: linear-gradient(to top, var(--rule-color, rgba(150, 120, 60, 0.35)) 1px, transparent 1px);
+    background-size: 100% var(--line);
+  }
+  /* spacing between list items would take them off the rows */
+  .note-content.lined :global(.ProseMirror ul),
+  .note-content.lined :global(.ProseMirror ol) {
+    margin-bottom: 0;
+  }
+  .note-content.lined :global(.ProseMirror li),
+  .note-content.lined :global(.ProseMirror ul[data-type="taskList"] > li) {
+    margin: 0;
+  }
+
+  .note-content :global(.ProseMirror table) {
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    margin: var(--space-2) 0;
+  }
+  .note-content :global(.ProseMirror td),
+  .note-content :global(.ProseMirror th) {
+    border: 1px solid var(--hairline);
+    padding: 4px 6px;
+    vertical-align: top;
+    text-align: left;
+    position: relative;
+  }
+  .note-content :global(.ProseMirror th) {
+    background: var(--surface);
+  }
+  .note-content :global(.ProseMirror .selectedCell) {
+    background: rgba(56, 189, 248, 0.22);
   }
 
   /* Find & replace highlights (round 26) — inline decorations added by

@@ -12,7 +12,7 @@
   import { sync as syncTags } from "$lib/stores/tags.svelte";
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import { installReminderTapHandler, topUpRepeatingReminders } from "$lib/utils/reminders";
+  import { installReminderTapHandler, rearmReminders, topUpRepeatingReminders } from "$lib/utils/reminders";
   import { initCustomFonts } from "$lib/stores/customFonts.svelte";
   import { initCustomThemes } from "$lib/stores/customThemes.svelte";
   import { initCustomIcons } from "$lib/stores/customIcons.svelte";
@@ -115,7 +115,7 @@
       // Round 31: tapping a reminder notification opens its note/todo/board.
       // No-op outside the Android app. The returned unsubscribe isn't kept:
       // the root layout lives for the whole session.
-      void installReminderTapHandler((path) => goto(path));
+      void installReminderTapHandler((path) => goto(path), () => entries);
       // Round K: a file opened with MidNote from the phone's "Open with" list (its sheet is below).
       // No-op outside the Android app. Never throws.
       // The home-screen widget's three buttons (new note / todo / board) arrive the same way, as a link: open that
@@ -126,7 +126,8 @@
         if (location.pathname === path) await goto("/");
         await goto(path);
       });
-      topUpRepeating(true);
+      // Re-arm first: its one-time wipe of old-format alarms must not run over the top-up's fresh ones.
+      void rearmReminders(entries).finally(() => topUpRepeating(true));
       // Round C: the first sync of the session (no-op when signed out). Never throws.
       startSync();
     })();

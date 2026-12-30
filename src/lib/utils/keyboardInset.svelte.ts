@@ -16,12 +16,17 @@
 // open a real on-screen keyboard to confirm the resize event actually
 // fires with the values assumed here.
 let inset = $state(0);
+// The part of the page really on screen while the keyboard is up (null when it is down).
+let visible = $state<{ top: number; height: number } | null>(null);
 
 if (typeof window !== "undefined" && window.visualViewport) {
   const vv = window.visualViewport;
   const update = () => {
     const covered = window.innerHeight - (vv.height + vv.offsetTop);
     inset = Math.max(0, Math.round(covered));
+    // 100px: more than any browser bar, less than any keyboard. A pinch zoom is not a keyboard.
+    const keyboard = window.innerHeight - vv.height > 100 && Math.abs((vv.scale ?? 1) - 1) < 0.01;
+    visible = keyboard ? { top: Math.max(0, Math.round(vv.offsetTop)), height: Math.round(vv.height) } : null;
   };
   vv.addEventListener("resize", update);
   vv.addEventListener("scroll", update);
@@ -30,4 +35,8 @@ if (typeof window !== "undefined" && window.visualViewport) {
 
 export function getKeyboardInset(): number {
   return inset;
+}
+
+export function getVisibleArea(): { top: number; height: number } | null {
+  return visible;
 }

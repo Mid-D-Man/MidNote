@@ -6551,6 +6551,7 @@ const SCENARIOS = [
     steps: [
       { click: "Open menu" },
       { click: "Open settings" },
+      { wait: 300 },
       { click: "Open advanced settings" },
       { wait: 300 },
       { click: "Open Read aloud settings" },
@@ -6772,6 +6773,7 @@ const SCENARIOS = [
     steps: [
       { click: "Open menu" },
       { click: "Open settings" },
+      { wait: 300 },
       { click: "Open advanced settings" },
       { wait: 300 },
       { click: "Open Appearance settings" },
@@ -6796,6 +6798,7 @@ const SCENARIOS = [
     steps: [
       { click: "Open menu" },
       { click: "Open settings" },
+      { wait: 300 },
       { expectSelector: '[aria-label="Open theme settings"]' },
       { expectSelector: '[aria-label="Show note lines"]' },
       { expectSelector: '[aria-label="Open advanced settings"]' },
@@ -6822,6 +6825,7 @@ const SCENARIOS = [
     steps: [
       { click: "Open menu" },
       { click: "Open settings" },
+      { wait: 300 },
       { click: "Open advanced settings" },
       { wait: 400 },
       { click: "Open Appearance settings" },
@@ -6854,6 +6858,62 @@ const SCENARIOS = [
         { name: "settings — privacy page; a build without developer tools has no Developer page", path: "/settings/privacy", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "App password" }, { click: "Back" }, { wait: 500 }, { expectSelector: '[aria-label="Open Privacy & security settings"]' }, DEVELOPER_ROW, { expectNoSelector: '[aria-label="Debug panel"]' }] },
         { name: "settings — /settings/developer does not exist without developer tools", path: "/settings/developer", seed: SEED_ENTRIES, steps: [{ wait: 200 }, { expectText: "That settings page doesn't exist." }, { expectNoSelector: '[aria-label="Show debug panel"]' }] },
       ]),
+  // Reminders: alarms saved with `extra` crashed when due (see utils/reminders.ts), so the first start wipes them and
+  // every start sets upcoming one-offs again.
+  {
+    name: "reminders — first start wipes old-format alarms once and re-arms a one-off",
+    path: "/",
+    seed: SEED_ENTRIES.map((e) => (e.id === NOTE_ID ? { ...e, reminderAt: "2099-01-01T12:00:00.000Z" } : e)),
+    reminderBackend: true,
+    steps: [
+      { wait: 500 },
+      { expectGlobalCount: { name: "__reminderCalls", substring: "wipeAll", count: 1 } },
+      { expectGlobalCount: { name: "__reminderCalls", substring: "schedule:", count: 1 } },
+      { expectGlobalIncludes: { name: "__reminderCalls", substring: "2099-01-01T12:00:00.000Z:Smoke test note" } },
+      // `extra` in the saved copy is what crashed the alarm on the phone
+      { expectGlobalCount: { name: "__reminderCalls", substring: "HAS_EXTRA", count: 0 } },
+    ],
+  },
+  {
+    name: "reminders — a migrated phone is not wiped again, only re-armed",
+    path: "/",
+    seed: SEED_ENTRIES.map((e) => (e.id === NOTE_ID ? { ...e, reminderAt: "2099-01-01T12:00:00.000Z" } : e)),
+    storage: { "midnote:reminder-format": "2" },
+    reminderBackend: true,
+    steps: [
+      { wait: 500 },
+      { expectGlobalCount: { name: "__reminderCalls", substring: "wipeAll", count: 0 } },
+      { expectGlobalCount: { name: "__reminderCalls", substring: "schedule:", count: 1 } },
+    ],
+  },
+  // the id is what reminderNotificationId(NOTE_ID) gives (FNV-1a, 31 bit)
+  {
+    name: "reminders — tapping a notification opens its note",
+    path: "/",
+    seed: SEED_ENTRIES,
+    reminderBackend: true,
+    reminderTap: [...NOTE_ID].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5) & 0x7fffffff,
+    steps: [{ wait: 600 }, { expectSelector: ".ProseMirror" }],
+  },
+  ...(DEV_TOOLS
+    ? [
+        {
+          name: "developer — reminder readout shows never-fired and old-format alarms",
+          path: "/settings/developer",
+          seed: SEED_ENTRIES,
+          reminderBackend: true,
+          steps: [
+            { wait: 400 },
+            { expectText: "Alarms the phone holds: 2" },
+            { expectText: "Never fired: Overdue one" },
+            { expectText: "1 saved in the old format" },
+            { click: "Test reminder in 1 minute" },
+            { wait: 300 },
+            { expectGlobalIncludes: { name: "__reminderCalls", substring: ":Test reminder" } },
+          ],
+        },
+      ]
+    : []),
   // The Theme sheet's Back arrow returns to the Settings panel it was opened from; the panel's Back returns to the menu.
   {
     name: "settings — Back from the theme sheet and from the panel",
@@ -9095,6 +9155,7 @@ function runScenario(scenario) {
         ...(scenario.openLinks ? { SMOKE_OPEN_LINKS: "1" } : {}),
         ...(scenario.nativeReader ? { SMOKE_NATIVE_READER: JSON.stringify(scenario.nativeReader === true ? {} : scenario.nativeReader) } : {}),
         SMOKE_BUILD_DIR: BUILD_DIR,
+        ...(scenario.reminderTap ? { SMOKE_REMINDER_TAP: String(scenario.reminderTap) } : {}),
         SMOKE_ROUTE_PATH: scenario.path,
         SMOKE_SEED_ENTRIES: JSON.stringify(scenario.seed),
         ...(scenario.storage ? { SMOKE_SEED_STORAGE: JSON.stringify(scenario.storage) } : {}),

@@ -24,7 +24,9 @@ tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
 # Round 31: reminders. Schedules Android notifications through AlarmManager. 2.x only
 # (the 3.0 alpha targets Tauri 3). Registered in lib.rs, allowed in capabilities/default.json.
-tauri-plugin-notification = "2"
+# Pinned (there is no committed Cargo.lock, so "2" took whatever was newest on each build).
+# utils/reminders.ts depends on how this version reads its saved copy: re-read it before moving.
+tauri-plugin-notification = "=2.8.1"
 # Round 34: sharing a note/todo/board as text through Android's share sheet. The
 # WebView has no navigator.share, so this needs native code. Pinned to the 0.3 line
 # (0.4 is still release-candidate only). Source read at 0.3.1: Kotlin SharePlugin

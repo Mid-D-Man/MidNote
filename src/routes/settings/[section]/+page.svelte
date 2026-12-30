@@ -29,6 +29,7 @@
   import PremiumPanel from "$lib/components/settings/PremiumPanel.svelte";
   import AiPanel from "$lib/components/settings/AiPanel.svelte";
   import TagsPanel from "$lib/components/settings/TagsPanel.svelte";
+  import ReminderDiagnostics from "$lib/components/settings/ReminderDiagnostics.svelte";
   import ActionOrderPanel from "$lib/components/settings/ActionOrderPanel.svelte";
   import { findSection } from "$lib/components/settings/settingsSections";
   import { DEV_TOOLS } from "$lib/build-info";
@@ -131,6 +132,7 @@
           }}
         />
       </SettingsRow>
+      <ReminderDiagnostics />
     {/if}
   </SettingsPage>
 {/if}
