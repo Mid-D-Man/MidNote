@@ -1,0 +1,40 @@
+# Brought to u by MidManStudio
+name: Publish voice pack
+
+# Run by hand, once (and again only if the pack's contents change). Builds the zip MidNote downloads as its built-in voice
+# and attaches it to the release "voice-supertonic3-v1". The model files are checked against the sha256 pins in
+# src-tauri/android-reader/kotlin/NeuralFiles.kt, so a pack the app would refuse cannot be published.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the model (sherpa-onnx's int8 packaging)
+        run: curl -fsSL --retry 3 -o model.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+
+      - name: Download Supertonic 3's licence (OpenRAIL-M)
+        run: curl -fsSL --retry 3 -o LICENSE.supertonic https://huggingface.co/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b/LICENSE
+
+      - name: Build the pack
+        run: python3 src-tauri/android-reader/build_voice_pack.py --archive model.tar.bz2 --license LICENSE.supertonic --out midnote-voice-supertonic3-v1.zip
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG=voice-supertonic3-v1
+          NOTES="Voice model for MidNote's built-in voice. Supertonic 3 by Supertone Inc., BigScience Open RAIL-M licence (inside the zip). By downloading you agree to the use restrictions in its Attachment A. Files are int8-converted by sherpa-onnx, not as Supertone publishes them."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest=false --title "MidNote voice: Supertonic 3" --notes "$NOTES"
+          gh release upload "$TAG" midnote-voice-supertonic3-v1.zip --clobber
+
+      - name: The address the app uses answers
+        run: curl -fsSIL --retry 3 "https://github.com/${{ github.repository }}/releases/download/voice-supertonic3-v1/midnote-voice-supertonic3-v1.zip" | grep -iE '^HTTP|content-length'
