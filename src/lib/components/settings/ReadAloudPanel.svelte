@@ -10,6 +10,7 @@
   // ready" means no voices are installed and says so.
   import { onMount } from "svelte";
   import Button from "$lib/components/ui/Button/Button.svelte";
+  import NeuralVoicePanel from "./NeuralVoicePanel.svelte";
   import { ttsSettings, updateTtsSettings, loadTtsVoices, previewTtsVoice, readAloudSupported } from "$lib/stores/readAloud.svelte";
   import { breadcrumb } from "$lib/debug/log.svelte";
   import { canOpenVoiceSettings, openVoiceSettings } from "$lib/utils/nativeReader";
@@ -94,8 +95,9 @@
     {#if status === "unsupported"}
       <p class="note">Read aloud works in the Android app.</p>
     {:else}
+      <NeuralVoicePanel />
       <section>
-        <h3 class="section-label">Voice</h3>
+        <h3 class="section-label">Phone voice</h3>
         {#if status === "loading"}
           <p class="note">Loading voices…</p>
         {:else if status === "empty"}

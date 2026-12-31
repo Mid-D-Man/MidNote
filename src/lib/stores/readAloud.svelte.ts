@@ -4,6 +4,7 @@ import { breadcrumb } from "$lib/debug/log.svelte";
 import { pushToast } from "$lib/stores/toast.svelte";
 import type { Entry } from "$lib/types/entry";
 import { NativeReadAloud, nativeReaderBridge } from "$lib/utils/nativeReader";
+import { isNeuralVoice } from "$lib/utils/neuralVoice";
 import { ReadAloudController, type ReadState, type StartResult } from "$lib/utils/readAloudController";
 import { stampSetting } from "$lib/utils/settingsStamps";
 import { DEFAULT_SPEECH, entryToSpeechText, sanitizeSpeechSettings, speechClean, type SpeechSettings } from "$lib/utils/speech";
@@ -94,7 +95,8 @@ function legacy(): ReadAloudController {
   if (!controller) {
     controller = new ReadAloudController({
       backend: realTtsBackend(),
-      settings: () => ({ voiceId: ttsSettings.voiceId, rate: ttsSettings.rate, pitch: ttsSettings.pitch }),
+      // the built-in voices exist only in the background service: the TTS plugin gets the phone's own
+      settings: () => ({ voiceId: isNeuralVoice(ttsSettings.voiceId) ? null : ttsSettings.voiceId, rate: ttsSettings.rate, pitch: ttsSettings.pitch }),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       onChange: (s) => Object.assign(readAloud, s),
       onNothingSpoken: () =>
@@ -205,7 +207,13 @@ export async function previewTtsVoice(): Promise<void> {
     pushToast({ title: "Read aloud works in the Android app", variant: "destructive" });
     return;
   }
+  const sample = "This is how your notes will sound when they are read aloud.";
+  if (isNeuralVoice(ttsSettings.voiceId) && nativeReaderBridge()) {
+    const started = await ctl().start("voice-preview", sample, "Voice sample");
+    if (!started.ok && !started.cancelled) pushToast({ title: "Couldn't play the sample", description: started.message, variant: "destructive" });
+    return;
+  }
   if (native) await native.stop(); // the sample is spoken by the TTS plugin: do not talk over a reading in the background service
-  const r = await legacy().preview("This is how your notes will sound when they are read aloud.");
+  const r = await legacy().preview(sample);
   if (!r.ok) pushToast({ title: "Couldn't play the sample", description: r.message, variant: "destructive" });
 }

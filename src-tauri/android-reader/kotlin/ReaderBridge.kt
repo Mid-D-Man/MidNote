@@ -66,6 +66,10 @@ object ReaderHub {
         return r
     }
 
+    /** The voice asked for by a reading that has not started yet, "" when there is none. */
+    @Synchronized
+    fun pendingVoice(): String = pending?.voiceId ?: ""
+
     @Synchronized
     private fun setPending(r: Request?) {
         pending = r
@@ -234,6 +238,29 @@ class ReaderBridge(private val context: Context) {
             "0"
         }
     }
+
+    // the built-in voice's pack (NeuralPack.kt)
+
+    /** {"state":"unsupported|none|downloading|installing|ready|failed","done","total","message","stats"} */
+    @JavascriptInterface
+    fun neuralStatus(): String = NeuralPack.status(context)
+
+    /** "" when the download started, else why not. */
+    @JavascriptInterface
+    fun neuralDownload(): String = NeuralPack.download(context)
+
+    @JavascriptInterface
+    fun neuralCancel() = NeuralPack.cancel(context)
+
+    @JavascriptInterface
+    fun neuralRemove() {
+        ReaderHub.command { it.stop() }
+        NeuralPack.remove(context)
+    }
+
+    /** The licence and notice that came with the installed pack, "" when there is none. */
+    @JavascriptInterface
+    fun neuralLicense(): String = NeuralPack.license(context)
 
     /** The last state sent to the page: lets the page catch up after it was paused or reloaded while the service kept reading. */
     @JavascriptInterface

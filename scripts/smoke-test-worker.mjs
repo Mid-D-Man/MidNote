@@ -356,6 +356,32 @@ if (process.env.SMOKE_NATIVE_READER) {
         }),
     state: () => last,
   };
+  // the built-in voice's pack (NeuralPack.kt). cfg.neural = "none" | "ready" | "unsupported"; absent = a build from before it.
+  // After neuralDownload() each status question moves it on: downloading -> installing -> ready.
+  if (cfg.neural) {
+    let pack = cfg.neural;
+    Object.assign(globalThis.__midnoteNativeReader, {
+      neuralStatus: () => {
+        const now = JSON.stringify({ state: pack, done: 30, total: 100, message: null, stats: pack === "ready" ? { loadMs: 1500, synthMs: 2000, audioMs: 4000 } : null });
+        pack = pack === "downloading" ? "installing" : pack === "installing" ? "ready" : pack;
+        return now;
+      },
+      neuralDownload: () => {
+        calls.push("neuralDownload");
+        pack = "downloading";
+        return "";
+      },
+      neuralCancel: () => {
+        calls.push("neuralCancel");
+        pack = "none";
+      },
+      neuralRemove: () => {
+        calls.push("neuralRemove");
+        pack = "none";
+      },
+      neuralLicense: () => "Stand-in notice. BigScience Open RAIL-M.",
+    });
+  }
 }
 
 // Round E (backup): a stand-in for the lock_payload / unlock_payload Tauri commands (the real ones are Rust:

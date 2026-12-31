@@ -10,11 +10,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import neural_engine  # noqa: E402
 A = "{http://schemas.android.com/apk/res/android}"
 
 MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
@@ -44,7 +47,8 @@ class MainActivity : TauriActivity() {
 }
 """
 
-KOTLIN = ["ReaderCore.kt", "ReaderWire.kt", "ReaderService.kt", "ReaderBridge.kt"]
+KOTLIN = ["ReaderCore.kt", "ReaderWire.kt", "ReaderService.kt", "ReaderBridge.kt",
+          "NeuralText.kt", "NeuralPipeline.kt", "NeuralFiles.kt", "NeuralPack.kt", "AudioTrackPlayer.kt", "NeuralVoice.kt"]
 
 
 def slurp(path):
@@ -69,8 +73,9 @@ def make_project(root, package="com.midmanstudio.midnote", extra_permission="", 
     return main, pkg_dir
 
 
-def run_installer(gen, script_dir=HERE):
-    return subprocess.run([sys.executable, os.path.join(script_dir, "install.py"), gen], capture_output=True, text=True)
+def run_installer(gen, script_dir=HERE, env=None):
+    env = dict(os.environ, **(env if env is not None else {"MIDNOTE_NEURAL": "off"}))  # tests never download
+    return subprocess.run([sys.executable, os.path.join(script_dir, "install.py"), gen], capture_output=True, text=True, env=env)
 
 
 def tree_files(main):
@@ -253,6 +258,72 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("class MainActivity", r.stderr)
         self.assertEqual(tree_files(main), before)
+
+    # ---- the built-in voice's engine (neural_engine.py)
+
+    def fake_sherpa(self, names=("libonnxruntime.so", "libsherpa-onnx-jni.so")):
+        src = os.path.join(self.tmp, "fake", "jniLibs", "armeabi-v7a")
+        os.makedirs(src, exist_ok=True)
+        archive = os.path.join(self.tmp, "fake.tar.bz2")
+        with tarfile.open(archive, "w:bz2") as tar:
+            for name in names:
+                with open(os.path.join(src, name), "wb") as f:
+                    f.write(name.encode())
+                tar.add(os.path.join(src, name), arcname="./jniLibs/armeabi-v7a/" + name)
+        return archive
+
+    def folder_trusting(self, archive):
+        folder = self.copy_of_folder()
+        path = os.path.join(folder, "neural_engine.py")
+        text = slurp(path).replace(neural_engine.SHA256, neural_engine.sha256_of(archive))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return folder
+
+    def test_the_engine_is_installed_from_a_good_download(self):
+        archive = self.fake_sherpa()
+        main, pkg_dir = make_project(self.gen, package="com.example.other")
+        r = run_installer(self.gen, self.folder_trusting(archive), env={"MIDNOTE_SHERPA_ARCHIVE": archive, "MIDNOTE_NEURAL": ""})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("built-in voice : sherpa-onnx", r.stdout)
+        for lib in neural_engine.LIBS:
+            self.assertTrue(os.path.isfile(os.path.join(main, "jniLibs", "armeabi-v7a", lib)), lib)
+        self.assertTrue(os.path.isfile(os.path.join(main, "java", "com", "k2fsa", "sherpa", "onnx", "Tts.kt")))
+        self.assertIn("com.k2fsa.sherpa.onnx.**", slurp(os.path.join(self.gen, "app", "midnote-neural.pro")))
+        voice = slurp(os.path.join(pkg_dir, "NeuralVoice.kt"))
+        self.assertIn("\npackage com.example.other\n", voice)
+        self.assertIn("available: Boolean = true", voice)
+
+    def stub_only(self, main, pkg_dir, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("::warning::", r.stdout)
+        self.assertIn("available: Boolean = false", slurp(os.path.join(pkg_dir, "NeuralVoice.kt")))
+        self.assertFalse(any(f.endswith(".so") or f.endswith("Tts.kt") for f in tree_files(main)), "nothing half-installed")
+        self.assertTrue(os.path.isfile(os.path.join(pkg_dir, "ReaderService.kt")), "read aloud is still there")
+
+    def test_a_download_with_another_checksum_gives_the_stub(self):
+        archive = self.fake_sherpa()  # the real pin does not match it
+        main, pkg_dir = make_project(self.gen)
+        r = run_installer(self.gen, env={"MIDNOTE_SHERPA_ARCHIVE": archive, "MIDNOTE_NEURAL": ""})
+        self.stub_only(main, pkg_dir, r)
+        self.assertIn("checksum", r.stdout)
+
+    def test_a_download_missing_a_library_gives_the_stub(self):
+        archive = self.fake_sherpa(names=("libonnxruntime.so",))
+        main, pkg_dir = make_project(self.gen)
+        r = run_installer(self.gen, self.folder_trusting(archive), env={"MIDNOTE_SHERPA_ARCHIVE": archive, "MIDNOTE_NEURAL": ""})
+        self.stub_only(main, pkg_dir, r)
+
+    def test_a_failed_reader_install_takes_the_engine_out_too(self):
+        archive = self.fake_sherpa()
+        folder = self.folder_trusting(archive)
+        os.remove(os.path.join(folder, "res", "drawable", "midnote_reader_small.xml"))
+        main, _ = make_project(self.gen)
+        before = tree_files(main)
+        r = run_installer(self.gen, folder, env={"MIDNOTE_SHERPA_ARCHIVE": archive, "MIDNOTE_NEURAL": ""})
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(tree_files(main), before)
+        self.assertFalse(os.path.exists(os.path.join(self.gen, "app", "midnote-neural.pro")))
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ for (const k of ["window", "document", "DOMParser", "Node", "HTMLElement", "Elem
 const bundled = await build({
   stdin: {
     contents: `
-      export * from "$lib/utils/caretFollow"; export * from "$lib/utils/noteCommands"; export * from "$lib/utils/tableText";
+      export * from "$lib/utils/caretFollow"; export * from "$lib/utils/noteCommands"; export * from "$lib/utils/tableText"; export * from "$lib/utils/ruledLines";
       export { noteHtmlToMarkdown } from "$lib/utils/noteMarkdown"; export { htmlToBlocks } from "$lib/utils/export/blocks";
       export { stripHtml, htmlToPlainText } from "$lib/utils/richText"; export { parseMarkdown } from "$lib/utils/markdown";
       export { Editor } from "@tiptap/core"; export { default as StarterKit } from "@tiptap/starter-kit"; export { TableKit } from "@tiptap/extension-table";
@@ -53,6 +53,17 @@ check(m.caretScrollDelta(100, 120, 50, 400, 20) === 0, "a caret well inside stay
 check(m.caretScrollDelta(390, 410, 50, 400, 20) === 30, "one under the bar is brought a line above it");
 check(m.caretScrollDelta(40, 60, 50, 400, 20) === -30, "one above the top comes down");
 check(m.caretScrollDelta(95, 115, 80, 120, 20) === 0, "a sliver of room: no margin, no jumping");
+
+// ---- the ruled lines' spacing is what a row really measures, not what was asked for
+const host = document.body.appendChild(document.createElement("div"));
+const real = globalThis.getComputedStyle;
+globalThis.getComputedStyle = () => ({ height: "221px" }); // ten rows with the phone's text size at 85%
+check(m.measureRow(host, 26) === 22.1, "a smaller system font gives the smaller row");
+globalThis.getComputedStyle = () => ({ height: "" });
+check(m.measureRow(host, 26) === 26, "with nothing to measure, the asked-for row stands");
+globalThis.getComputedStyle = real;
+check(host.childNodes.length === 0, "the probe row is taken out again");
+host.remove();
 
 // ---- the glide
 let frames = [];

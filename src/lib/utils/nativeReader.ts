@@ -15,6 +15,7 @@
 // Plain TypeScript, no Tauri import, no runes: tested in Node with a fake bridge.
 import { READ_PIECE_CHARS, type ReadState, type ReadStatus, type StartResult } from "$lib/utils/readAloudController";
 import { splitForSpeech, type SpeechSettings } from "$lib/utils/speech";
+import { isNeuralVoice, NEURAL_PIECE_CHARS } from "$lib/utils/neuralVoice";
 
 /** Separates pieces in the one string sent to the phone. A piece may hold line breaks, so a newline cannot do it. */
 export const PIECE_SEPARATOR = "\u001e";
@@ -188,9 +189,10 @@ export class NativeReadAloud {
   }
 
   async start(id: string, text: string, title = ""): Promise<StartResult> {
-    const pieces = splitForSpeech(text, READ_PIECE_CHARS).map((p) => p.split(PIECE_SEPARATOR).join(" "));
-    if (pieces.length === 0) return { ok: false, message: "There's nothing to read in this one." };
     const s = this.d.settings();
+    const size = isNeuralVoice(s.voiceId) ? NEURAL_PIECE_CHARS : READ_PIECE_CHARS;
+    const pieces = splitForSpeech(text, size).map((p) => p.split(PIECE_SEPARATOR).join(" "));
+    if (pieces.length === 0) return { ok: false, message: "There's nothing to read in this one." };
     // show the bar at once; the service's own state replaces this as soon as it answers
     this.set({ status: "starting", id, chunkCount: pieces.length, index: 0 });
     try {

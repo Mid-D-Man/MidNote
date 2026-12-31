@@ -7,6 +7,8 @@
 //     (ReaderCore.kt), audio focus, a CPU wake lock while it speaks, a MediaSession and the notification. The app's page does
 //     not drive anything: when the app goes to the background the page is paused, so a loop written in JavaScript would stall.
 //   * The page only sends commands (ReaderBridge.kt) and listens to state changes.
+//   * Two engines behind the same loop: the phone's TextToSpeech, and MidNote's built-in voice (NeuralPipeline.kt) when a
+//     "supertonic:N" voice is chosen and its pack is installed.
 //   * Started from the app while it is on screen (the user tapped Read aloud), which Android 12+ requires for foreground
 //     services. Android 13+ does not need the notification permission for media notifications.
 //
@@ -44,6 +46,7 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
 
     private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
+    private var neural: NeuralPipeline? = null
     private var ttsReady = false
     private var ttsFailed = false
     private var core: ReaderCore? = null
@@ -90,7 +93,7 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
         }
         if (tts == null) {
             ttsFailed = true
-            main.post { failToStart("This phone has no text-to-speech engine.") }
+            main.post { if (!builtInChosen()) failToStart("This phone has no text-to-speech engine.") }
         }
     }
 
@@ -99,7 +102,7 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         when (intent?.action) {
-            ACTION_START -> whenReady { startSessionFromHub() }
+            ACTION_START -> startWhenPossible()
             ACTION_PLAY -> core?.resume()
             ACTION_PAUSE -> core?.pause()
             ACTION_TOGGLE -> toggle()
@@ -121,6 +124,8 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
             Log.w(TAG, "TTS shutdown", e)
         }
         tts = null
+        neural?.close()
+        neural = null
         session?.isActive = false
         session?.release()
         session = null
@@ -130,9 +135,15 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
 
     // ------------------------------------------------------------------ commands from the page
 
-    /** Run `block` now, or as soon as the speech engine has started. */
+    /** Run `block` now, or as soon as the speech engine has started. The built-in voice needs no waiting for it. */
     fun whenReady(block: () -> Unit) {
-        if (ttsReady) block() else waiting.add(Runnable { block() })
+        if (ttsReady || neuralSpeaker() != null) block() else waiting.add(Runnable { block() })
+    }
+
+    private fun startWhenPossible() {
+        // by the voice being asked for, not the one of the last reading
+        if (ttsReady || neuralSpeaker(ReaderHub.pendingVoice()) != null) startSessionFromHub()
+        else waiting.add(Runnable { startSessionFromHub() })
     }
 
     fun command(block: (ReaderCore) -> Unit) {
@@ -156,9 +167,16 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
     }
 
     fun applySettings(newVoice: String, newRate: Float, newPitch: Float) {
+        val wasBuiltIn = neuralSpeaker() != null
         voiceId = newVoice
         rate = newRate
         pitch = newPitch
+        // the two engines do not share a queue: a sentence lined up on one would play over the other, so start it again
+        val c = core ?: return
+        if (wasBuiltIn != (neuralSpeaker() != null) && c.active) {
+            c.pause()
+            whenReady { c.resume() }
+        }
     }
 
     private fun toggle() {
@@ -171,7 +189,7 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
     private fun onTtsInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             ttsFailed = true
-            failToStart("The phone's text-to-speech engine could not start.")
+            if (!builtInChosen()) failToStart("The phone's text-to-speech engine could not start.")
             return
         }
         tts?.setOnUtteranceProgressListener(progress)
@@ -217,6 +235,16 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
     }
 
     override fun speak(generation: Long, index: Int, text: String, flush: Boolean) {
+        val speaker = neuralSpeaker()
+        if (speaker != null) {
+            if (flush && !requestAudio()) {
+                main.post { core?.onEngineError(generation, index, "Another app is using the audio right now.") }
+                return
+            }
+            acquireWake()
+            pipeline().speak(generation, index, NeuralText.prepare(text), speaker, NeuralIds.speed(rate), pitch, flush)
+            return
+        }
         val engine = tts
         if (engine == null || !ttsReady) {
             main.post { core?.onEngineError(generation, index, "The speech engine is not ready.") }
@@ -238,6 +266,7 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
     }
 
     override fun stop() {
+        neural?.stop()
         try {
             tts?.stop()
         } catch (e: Exception) {
@@ -269,6 +298,34 @@ class ReaderService : Service(), ReaderEngine, ReaderListener {
         TextToSpeech.ERROR_OUTPUT -> "The speech engine could not play the sound."
         TextToSpeech.ERROR_SYNTHESIS -> "The speech engine could not make the sound."
         else -> "The speech engine reported an error."
+    }
+
+    // ------------------------------------------------------------------ built-in voice
+
+    /** The speaker number when `voice` is one of the built-in voices and the pack is installed, else null. */
+    private fun neuralSpeaker(voice: String = voiceId): Int? = NeuralIds.speaker(voice)?.takeIf { NeuralPack.ready(this) }
+
+    private fun builtInChosen(): Boolean = neuralSpeaker() != null || neuralSpeaker(ReaderHub.pendingVoice()) != null
+
+    private fun pipeline(): NeuralPipeline = neural ?: NeuralPipeline(
+        open = { NeuralVoice.open(NeuralPack.dir(this)) },
+        player = AudioTrackPlayer(),
+        events = neuralEvents,
+        onStats = { s -> NeuralPack.stats = "{\"loadMs\":${s.loadMs},\"synthMs\":${s.synthMs},\"audioMs\":${s.audioMs}}" }
+    ).also { neural = it }
+
+    private val neuralEvents = object : NeuralEvents {
+        override fun started(generation: Long, index: Int) {
+            main.post { core?.onEngineStart(generation, index) }
+        }
+
+        override fun finished(generation: Long, index: Int) {
+            main.post { core?.onEngineDone(generation, index) }
+        }
+
+        override fun failed(generation: Long, index: Int, message: String) {
+            main.post { core?.onEngineError(generation, index, message) }
+        }
     }
 
     // ------------------------------------------------------------------ state changes

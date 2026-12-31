@@ -10,6 +10,7 @@
   import { pickLanguage, voicesFor, RATE_RANGE } from "$lib/utils/speech";
   import type { TtsVoice } from "$lib/utils/ttsBackend";
   import { breadcrumb } from "$lib/debug/log.svelte";
+  import { NEURAL_VOICES, readNeuralStatus } from "$lib/utils/neuralVoice";
 
   const supported = readAloudSupported();
   let voices = $state<TtsVoice[]>([]);
@@ -17,6 +18,7 @@
   let attempt = 0;
 
   const listed = $derived(voicesFor(voices, language));
+  const builtIn = supported && readNeuralStatus()?.state === "ready";
 
   onMount(() => {
     if (!supported) return;
@@ -63,10 +65,17 @@
     aria-label="Read aloud speed"
     onInput={(n) => updateTtsSettings({ rate: n })}
   />
-  {#if voices.length > 0}
+  {#if voices.length > 0 || builtIn}
     <SettingsRow label="Read aloud voice" desc="More languages in Advanced settings." stacked>
       <select class="pick" aria-label="Read aloud voice" value={ttsSettings.voiceId ?? ""} onchange={handleVoice}>
         <option value="">Default voice</option>
+        {#if builtIn}
+          <optgroup label="MidNote voices">
+            {#each NEURAL_VOICES as v (v.id)}
+              <option value={v.id}>MidNote {v.name}</option>
+            {/each}
+          </optgroup>
+        {/if}
         {#each listed as v (v.id)}
           <option value={v.id}>{v.name}</option>
         {/each}

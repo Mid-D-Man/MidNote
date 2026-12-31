@@ -59,6 +59,7 @@
   import { SelectRange } from "$lib/utils/selectRangeExtension";
   import { PlainTextPaste } from "$lib/utils/plainTextPasteExtension";
   import { TextAlign } from "$lib/utils/noteCommands";
+  import { measureRow } from "$lib/utils/ruledLines";
   import { followCaret } from "$lib/utils/caretFollow";
   import { TableKit } from "@tiptap/extension-table";
   import { sliceToPlainText } from "$lib/utils/clipboardText";
@@ -134,6 +135,31 @@
   const isEmpty = $derived(stripHtml(value).length === 0);
 
   let element: HTMLDivElement | undefined = $state();
+
+  // Ruled lines are spaced by a row measured on screen (utils/ruledLines.ts), again when the text size or font changes
+  // and on coming back to the app, where the phone's own text size may have been changed.
+  const askedRow = $derived(Math.round(baseFontSize * 1.7));
+  let drawnRow = $state(0);
+  let loggedRow = 0;
+  $effect(() => {
+    const host = element;
+    const asked = askedRow;
+    noteFont.value;
+    if (!host) return;
+    const measure = () => {
+      const row = measureRow(host, asked);
+      drawnRow = row;
+      if (Math.abs(row - asked) > 0.5 && row !== loggedRow) breadcrumb(`note lines: a row is ${row.toFixed(1)}px where ${asked}px was asked (the phone's text size)`);
+      loggedRow = row;
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    document.addEventListener("visibilitychange", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      document.removeEventListener("visibilitychange", measure);
+    };
+  });
 
   function createEditor(initialContent: string): Editor {
     return new Editor({
@@ -298,7 +324,7 @@
   class="note-content"
   class:empty={isEmpty}
   class:lined={noteLinesEnabled.value && !hasSelection}
-  style="font-size: {baseFontSize}px; line-height: {Math.round(baseFontSize * 1.7)}px; --line: {Math.round(baseFontSize * 1.7)}px{noteFont.value ? `; font-family: ${noteFont.value}` : ''}"
+  style="font-size: {baseFontSize}px; line-height: {askedRow}px; --line: {drawnRow || askedRow}px{noteFont.value ? `; font-family: ${noteFont.value}` : ''}"
 ></div>
 
 <style>
@@ -399,12 +425,22 @@
     pointer-events: none;
   }
 
-  /* Ruled-paper lines, toggled from Settings: one under every row of text, wrapped rows included (they used to be
-     drawn only under each paragraph). Painted per block from its own top, every --line pixels, so a bigger font
-     in one paragraph can't push the lines of the rest out of step. */
+  /* Ruled-paper lines, toggled from Settings: one under every row of text, wrapped rows included. Two layers per block:
+     one rule on the block's own bottom edge, so every line has its rule whatever height it came out at (big text,
+     emoji), and one every --line (a measured row) above that for the rows inside a wrapped paragraph. The second
+     stops half a row short of the bottom, so it never draws beside the first. */
   .note-content.lined :global(.ProseMirror > :not(table):not(.tableWrapper)) {
-    background-image: linear-gradient(to top, var(--rule-color, rgba(150, 120, 60, 0.35)) 1px, transparent 1px);
-    background-size: 100% var(--line);
+    --rule: var(--rule-color, rgba(150, 120, 60, 0.35));
+    background-image:
+      linear-gradient(var(--rule), var(--rule)),
+      repeating-linear-gradient(to bottom, transparent 0 calc(var(--line) - 1px), var(--rule) calc(var(--line) - 1px) var(--line));
+    background-size:
+      100% 1px,
+      100% calc(100% - var(--line) / 2);
+    background-position:
+      left bottom,
+      left top;
+    background-repeat: no-repeat;
   }
   /* spacing between list items would take them off the rows */
   .note-content.lined :global(.ProseMirror ul),

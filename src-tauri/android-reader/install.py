@@ -12,7 +12,8 @@ What it does, in order:
   5. adds `onWebViewCreate` to MainActivity.kt, which hands the WebView to ReaderBridge (the page's door to the service);
   6. adds to AndroidManifest.xml: the permissions FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK and WAKE_LOCK, and
      the <service> for ReaderService (foregroundServiceType mediaPlayback, which Android 14+ requires);
-  7. checks its own work. Any problem stops it with a message that says what is wrong, and every file it had changed is put
+  7. adds the built-in voice's engine, or a stub for it when it cannot (neural_engine.py), which never fails the install;
+  8. checks its own work. Any problem stops it with a message that says what is wrong, and every file it had changed is put
      back, so the app still builds, without background reading.
 Running it twice changes nothing the second time.
 
@@ -25,12 +26,18 @@ import shutil
 import sys
 import xml.etree.ElementTree as ET
 
+import neural_engine
+
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID_NS)
 A = "{%s}" % ANDROID_NS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KOTLIN_FILES = ["ReaderCore.kt", "ReaderWire.kt", "ReaderService.kt", "ReaderBridge.kt"]
+KOTLIN_FILES = [
+    "ReaderCore.kt", "ReaderWire.kt", "ReaderService.kt", "ReaderBridge.kt",
+    # the built-in voice (its engine file, NeuralVoice.kt, comes from neural_engine.py)
+    "NeuralText.kt", "NeuralPipeline.kt", "NeuralFiles.kt", "NeuralPack.kt", "AudioTrackPlayer.kt",
+]
 PERMISSIONS = [
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
@@ -216,6 +223,7 @@ def run():
         fail("no AndroidManifest.xml at %s (did 'tauri android init' run?)" % manifest)
     main_activity = find_main_activity(main_dir)
     package, kotlin_paths = install_kotlin(main_activity)
+    engine, why = neural_engine.install(main_dir, os.path.dirname(main_activity), package, CREATED)
     copied = install_resources(main_dir)
     verify_resources(kotlin_paths, main_dir)
     patch_main_activity(main_activity)
@@ -227,6 +235,9 @@ def run():
     print("MidNote background read-aloud installed")
     print("  package        : " + package)
     print("  kotlin         : " + ", ".join(os.path.basename(p) for p in kotlin_paths))
+    print("  built-in voice : " + ("sherpa-onnx %s, %s" % (neural_engine.VERSION, neural_engine.ABI) if engine else "NOT in this build (%s)" % why))
+    if not engine:
+        print("::warning::The built-in voice is not in this build: %s" % why)
     print("  resources      : %d files (%s)" % (len(copied), ", ".join(copied)))
     print("  MainActivity   : onWebViewCreate hands the WebView to ReaderBridge")
     print("  manifest       : %d permissions and the %s service" % (len(PERMISSIONS), SERVICE_NAME))

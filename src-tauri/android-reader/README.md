@@ -60,3 +60,24 @@ and every deliberate breakage of them is caught; the installer has tests (includ
 side has logic tests and app scenarios against a fake service. **NOT checked** (needs the phone): whether the notification
 looks and behaves right on One UI, that reading continues with the screen off, audio focus with a real speech engine, and
 that the CI build accepts it.
+
+## The built-in voice (Supertonic 3)
+
+A second engine behind the same loop: a voice id `supertonic:0`..`9` (0-4 female, 5-9 male) is spoken by
+`NeuralPipeline.kt` instead of the phone's TextToSpeech. It makes one sentence while the one before plays.
+
+| file | what it is |
+| --- | --- |
+| `neural_engine.py` | run by `install.py`: downloads sherpa-onnx (version and sha256 pinned), adds its two 32-bit libraries, `sherpa/Tts.kt` and `neural/NeuralVoice.kt`; on any failure installs `neural/NeuralVoiceStub.kt` and the app has no built-in voice |
+| `kotlin/NeuralFiles.kt` | the voice pack's pinned files, unpacking, voice ids |
+| `kotlin/NeuralPack.kt` | download (DownloadManager), install, remove, status for the page |
+| `kotlin/NeuralText.kt` | numbers written out in words (the model misreads digits) |
+| `build_voice_pack.py` | builds the zip the app downloads; run by the `Publish voice pack` workflow |
+
+The pack is not in the APK. It is published once as the release `voice-supertonic3-v1` of this repository.
+
+Licences: the model is BigScience Open RAIL-M (not the MIT file in the sherpa download, which covers code). The app makes
+the person agree to its use restrictions before downloading, and the pack carries the licence and a note of what was
+changed. sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT) texts are in `static/licenses/`. No espeak-ng (GPL).
+
+Tests: `test/NeuralTest.kt` (plain JVM, command at the top of the file) and `test_install.py`.
